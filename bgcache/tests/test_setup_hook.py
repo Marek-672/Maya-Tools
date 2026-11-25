@@ -72,7 +72,7 @@ P._locate = lambda pos: ({"kind": "live", "ref": ["/m/1"], "n": 48}, 5)
 assert P.current_live_frame() == P.start + 5
 P._locate = lambda pos: ({"kind": "shot", "n": 48}, 5)
 assert P.current_live_frame() is None
-assert "self._paint_drawings_on_ref(p, target, frame)" in src
+assert "self._paint_drawings_on_ref(p, self.zoomed_target, frame)" in src     # b26: zoomed with the picture
 assert "elif not live and self.drawer.place() is not None:" in src          # b8: and on the shots around yours
 print("ok: drawings stay on, and can be drawn, when your shot shows a department's movie; b8: on neighbours too")
 

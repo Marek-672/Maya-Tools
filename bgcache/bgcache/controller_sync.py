@@ -185,7 +185,7 @@ class SyncMixin(object):
                 from bgcache import selftest
                 selftest.run()
             elif cmd == "bp_import":
-                self.blue_pencil_import(st.get("path"))
+                self.blue_pencil_import(st.get("path"), direct=bool(st.get("direct")))
             elif cmd == "stop":
                 cmds.evalDeferred(self.stop)       # after this poll returns
             elif cmd == "restart":
@@ -197,10 +197,25 @@ class SyncMixin(object):
         except Exception as error:
             om.MGlobal.displayWarning("bgcache: %s: %s" % (cmd, error))
 
-    def blue_pencil_import(self, path):
-        """The player saved a Blue Pencil zip: copy its path for you and open
-        Maya's Blue Pencil import dialog (the only way in; you pick the file)."""
+    def blue_pencil_import(self, path, direct=False):
+        """The player saved a Blue Pencil zip. direct (b26, Send to Maya):
+        put it straight into Blue Pencil here (Maya 2025.2 and later can
+        import a file by name). Otherwise, or if that fails: copy its path
+        for you and open Blue Pencil's import dialog."""
         print("bgcache: Blue Pencil drawings saved to %s" % path)
+        if direct and path:
+            try:
+                if not cmds.pluginInfo("bluePencil", query=True, loaded=True):
+                    cmds.loadPlugin("bluePencil", quiet=True)
+                # Blue Pencil's own import reads backslashes as escapes ("\\b..."): forward slashes only
+                cmds.bluePencilFrame(importArchive=path.replace("\\", "/"))
+                print("bgcache: the drawings are in Blue Pencil in this Maya")
+                self._tell_player("Sent to Blue Pencil in your Maya")
+                return
+            except Exception as error:      # older Maya (no importArchive): the dialog below
+                scene._ignored(error)
+                self._tell_player("This Maya can't take them directly: pick the file in Blue Pencil's import "
+                                  "(its path is on your clipboard)")
         try:
             from PySide6 import QtWidgets
         except ImportError:  # Maya 2024 and earlier (PySide2)

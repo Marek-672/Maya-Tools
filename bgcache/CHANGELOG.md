@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 beta 26
+
+- **Zoom and pan in the player.** Hold your Maya 2D Pan/Zoom key (\\ unless
+  you changed it): middle-drag pans, right-drag zooms; tap it for the whole
+  frame and again to go back. The mouse wheel zooms at the pointer, and
+  double-click shows the whole frame. Drawings zoom with the picture, so you
+  can zoom in to draw a detail.
+- **Send to Maya** in the Draw strip: one click puts your drawings straight
+  into Blue Pencil in your Maya (Maya 2025.2 and later; older Mayas open
+  Blue Pencil's import with the file ready to pick).
+
 ## 0.9.0 beta 25
 
 - **Animation layers.** Muting, soloing or changing the weight of a layer
