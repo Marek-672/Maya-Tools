@@ -219,6 +219,11 @@ def hidden_console():
     return system.hidden_console()
 
 
+def kill_tree(proc):
+    """End a program bgcache started and everything it started (per system)."""
+    return system.kill_tree(proc)
+
+
 def merge_ranges(ranges):
     """Merge overlapping or touching inclusive [a, b] frame ranges."""
     out = []

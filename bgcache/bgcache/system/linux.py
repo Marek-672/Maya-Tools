@@ -57,5 +57,20 @@ def hidden_console():
     return {"stdin": subprocess.DEVNULL, "start_new_session": True}
 
 
+def kill_tree(proc):
+    """End a program bgcache started, and everything it started (0.9.0b28).
+    A studio launcher (studiomaya) is a script that starts maya.bin: killing only
+    the script left the hidden Maya running. Each program bgcache starts has
+    its own session (hidden_console), so its whole group goes."""
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, AttributeError):    # already gone, or not a group leader: the program itself
+        try:
+            proc.kill()
+        except OSError:                  # already gone
+            pass
+
+
 def retrying(fn):
     return fn()

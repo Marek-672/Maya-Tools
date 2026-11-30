@@ -1,6 +1,7 @@
 """Player: Playback, keys, the mouse and the pen (scrubbing, the focus handles, drawing input).
 
 Part of the Player (bgcache/player.py); see DEVELOPER.md."""
+import math
 from bgcache.player_common import *  # noqa: F401,F403 (Qt, colours, helpers)
 from bgcache.player_common import __all__ as _names
 from bgcache import common, __version__  # noqa: F401
@@ -262,9 +263,50 @@ class InputMixin(object):
         in_bar = self._point(event).y() >= canvas.height() - BAR_H - 4
         return event.button() == Qt.MiddleButton or self.scrub_held or in_bar
 
+    def _fit(self, canvas):
+        r = getattr(self, "_fit_rect", None)
+        return r if r is not None else (0.0, 0.0, float(canvas.width()), float(canvas.height() - BAR_H))
+
+    def _zoom_press(self, canvas, event):
+        """b26: your 2D Pan/Zoom key held: middle (or left) drag pans, right drag zooms."""
+        if not self.zoom_held or self._point(event).y() >= canvas.height() - BAR_H - 4:
+            return False
+        pt = self._point(event)
+        self.input_mode = "zoom" if event.button() == Qt.RightButton else "pan"
+        self._zoom_last = (pt.x(), pt.y())
+        self._zoom_anchor = (pt.x(), pt.y())
+        self._zoom_used = True
+        return True
+
+    def _zoom_move(self, canvas, event):
+        pt = self._point(event)
+        dx, dy = pt.x() - self._zoom_last[0], pt.y() - self._zoom_last[1]
+        self._zoom_last = (pt.x(), pt.y())
+        if self.input_mode == "zoom":
+            self.zoom.drag_zoom(self._zoom_anchor, dx, self._fit(canvas))
+        else:
+            self.zoom.pan(dx, dy, self._fit(canvas))
+        canvas.update()
+
+    def canvas_wheel(self, canvas, event):
+        """b26: the wheel zooms at the pointer (over the picture, not the bar)."""
+        try:
+            pt = self._point(event)
+            steps = event.angleDelta().y() / 120.0
+        except Exception:  # an event without a wheel turn: leave it to Qt
+            return False
+        if not steps or pt.y() >= canvas.height() - BAR_H - 4:
+            return False
+        from bgcache import zoom as _zoom
+        self.zoom.zoom_at((pt.x(), pt.y()), math.pow(_zoom.WHEEL_STEP, steps), self._fit(canvas))
+        canvas.update()
+        return True
+
     def canvas_press(self, canvas, event):
-        """True when the press is used here (a focus handle, drawing, or
-        scrubbing in Draw mode)."""
+        """True when the press is used here (zoom and pan, a focus handle,
+        drawing, or scrubbing in Draw mode)."""
+        if self._zoom_press(canvas, event):
+            return True
         if event.button() == Qt.LeftButton and not self.playing:
             handle = self._handle_at(canvas, event)
             if handle:
@@ -296,6 +338,9 @@ class InputMixin(object):
         if self.input_mode == "scrub":
             self.scrub(canvas, event)
             return True
+        if self.input_mode in ("pan", "zoom"):
+            self._zoom_move(canvas, event)
+            return True
         if self.input_mode == "draw":
             self.drawer.move(self._point(event))
             return True
@@ -323,6 +368,8 @@ class InputMixin(object):
             self._flash_message("Caching %d-%d only" % (a, b) if self.focus_range else "Caching the whole shot", 2.0)
             return True
         mode, self.input_mode = self.input_mode, None
+        if mode in ("pan", "zoom"):
+            return True
         if mode == "scrub":
             self.dragging = False
             if not self.test_mode:

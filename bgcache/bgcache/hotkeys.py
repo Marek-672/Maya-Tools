@@ -18,6 +18,7 @@ ACTIONS = [
     ("play", ("playbacktoggle", "playtoggle", "playbackforward", "playforward")),
     ("start", ("gotominframe", "minframe", "playbackrangestart", "gotostart")),
     ("end", ("gotomaxframe", "maxframe", "playbackrangeend", "gotoend")),
+    ("panzoom", ("panzoom", "2dpan", "twodpan", "2dzoom")),      # b26: zoom in the player
 ]
 
 # Maya's defaults, used for anything the hotkey set doesn't show
@@ -30,6 +31,7 @@ DEFAULTS = {
     "start": [{"key": "v", "alt": True, "shift": True}],
     "end": [],
     "scrub": [{"key": "k"}],
+    "panzoom": [{"key": "\\"}],
 }
 
 LETTERS = "abcdefghijklmnopqrstuvwxyz"

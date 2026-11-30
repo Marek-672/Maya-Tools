@@ -50,6 +50,17 @@ CAM, CAM_B = "|shotCam", "|camB"
 FIRST, LAST = 1001, 1024
 
 report = {"started": time.time(), "build": BUILD, "results": []}
+
+EYES_ONLY = """
+Still to check by eye (the test can't press keys or look at the player):
+  [ ] Zoom: hold your 2D Pan/Zoom key (\\) and middle-drag / right-drag in the player; tap it; the wheel
+  [ ] Draw while zoomed in; zoom out: the drawing sits where you drew it
+  [ ] Draw strip > Share > Send to Maya on your shot: the drawings appear in Blue Pencil
+  [ ] Hide selected / Show selected buttons: the orange arrow and its list; click a name to put it back
+  [ ] Type a number in the onion Before / After and brush size boxes; Enter; space still plays
+  [ ] A prop (plug-in shape) shows in the cache; environ / digimatte / dressing don't
+  [ ] Writing size in the player on your screen
+"""
 SCENARIOS = []
 
 
@@ -144,7 +155,10 @@ def wait_clean(seconds=90, cams=(CAM,)):
     def clean():
         st = status()
         have = st.get("cameras") or {}
-        return st.get("state") == "ready" and all(c in have and not have[c].get("dirty") for c in cams)
+        # a camera counts once frames have been made for it (with one frame, "nothing dirty" can
+        # come before the frame is even queued)
+        return st.get("state") == "ready" and all(c in have and not have[c].get("dirty") and have[c].get("versions")
+                                                  for c in cams)
     took = wait(clean, seconds)
     assert took is not None, "frames still out of date after %ds: state %r, %d dirty" % (
         seconds, status().get("state"), dirty())
@@ -180,6 +194,30 @@ def picture(name):
         main(grab)
     except Exception as error:
         report.setdefault("pictures", []).append("%s: %r" % (name, error))
+
+
+def hidden_mayas():
+    """How many background Mayas are running on this machine (any session):
+    programs whose command line starts bgcache's worker."""
+    try:
+        if os.name == "nt":
+            out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                  "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"],
+                                 stdout=subprocess.PIPE, universal_newlines=True, creationflags=0x08000000).stdout
+        else:
+            out = subprocess.run(["ps", "-eo", "args"], stdout=subprocess.PIPE, universal_newlines=True).stdout
+    except Exception:  # can't list processes here: unknown
+        return None
+    return sum(1 for line in out.splitlines() if "bgcache.worker" in line and "maya" in line.lower()
+               and "ps -eo" not in line)
+
+
+def no_leftover_hidden_maya(seconds=60):
+    """The background Mayas count is back to what it was before the test."""
+    base = report.get("hidden_mayas_before")
+    if base is None:
+        return True
+    return wait(lambda: (hidden_mayas() or 0) <= base, seconds, every=2) is not None
 
 
 def start(wait_for_clean=True):
@@ -628,8 +666,11 @@ def the_player_is_closed_then_the_shelf_button_pressed():
 @scenario()
 def the_background_maya_dies_then_restart():
     proc = k().worker_proc
-    proc.terminate()
-    assert wait(lambda: proc.poll() is not None, 10) is not None
+    pid = proc.pid
+    common_ = __import__("bgcache.common", fromlist=["x"])
+    common_.kill_tree(proc)                  # as a crash would: the launcher and the Maya it started
+    assert wait(lambda: proc.poll() is not None, 10) is not None, "the background Maya didn't end when killed"
+    assert no_leftover_hidden_maya(20), "the killed background Maya is still running (%s left)" % hidden_mayas()
     assert wait(lambda: "error" in (status().get("state") or ""), 15) is not None, \
         "nothing said the background Maya had gone: state %r" % status().get("state")
     said = status().get("state")
@@ -651,6 +692,7 @@ def stop_while_it_is_still_starting():
     main(controller().shelf_stop)
     assert wait(lambda: not k().running, 10) is not None
     assert wait(lambda: proc.poll() is not None, 60) is not None, "the half-started background Maya was left running"
+    assert no_leftover_hidden_maya(), "a background Maya is still running after Stop (%s)" % hidden_mayas()
     return "stopped cleanly 4s into the start"
 
 
@@ -726,6 +768,99 @@ def an_animation_layer_made_after_start_asks_for_a_reload():
     return "asked about %s; after the reload its keys follow (clean in %ss)" % (", ".join(asked), took)
 
 
+@scenario()
+def zoom_in_the_player_draws_the_picture_bigger():
+    """The player's zoom (0.9.0b26), drawn with this Maya's own Qt: the
+    picture and drawings grow, the overlays and the cache bar stay put."""
+    def check():
+        from bgcache import player_paint, player_input, zoom as Z
+        from bgcache.player_common import QtGui, QtCore
+        Fake = type("Fake", (player_paint.PaintMixin, player_input.InputMixin), {})
+        f = Fake()
+        f.zoom, f.gate_mask, f.paused = Z.Zoom(), False, False
+        f.drawer = type("D", (object,), {"on": False, "paint_paper": lambda s, p, t: None,
+                                         "paint": lambda s, p, t, fr: None})()
+        img = QtGui.QImage(960, 540, QtGui.QImage.Format_RGB32)
+        img.fill(QtGui.QColor(200, 0, 0))
+        pp = QtGui.QPainter(img)
+        pp.fillRect(430, 220, 100, 100, QtGui.QColor(255, 255, 255))
+        pp.end()
+
+        def render():
+            canvas = QtGui.QImage(1000, 600, QtGui.QImage.Format_RGB32)
+            canvas.fill(QtGui.QColor(0, 0, 0))
+            p = QtGui.QPainter(canvas)
+            fit = f._paint_frame(p, QtCore.QRect(0, 0, 1000, 560), img, True, 1001, False)
+            p.end()
+            return canvas, fit
+        c1, fit1 = render()
+        probe = (fit1.center().x() + 80, fit1.center().y())
+        before = QtGui.QColor(c1.pixel(*probe)).green() < 60
+        f.zoom.zoom_at((fit1.center().x(), fit1.center().y()), 2.0, f._fit_rect)
+        c2, fit2 = render()
+        after = QtGui.QColor(c2.pixel(*probe)).green() > 200
+        bar = all(QtGui.QColor(c2.pixel(x, 580)).name() == "#000000" for x in (5, 500, 995))
+        return before, after, (fit1.width(), fit1.height()) == (fit2.width(), fit2.height()), bar, \
+            f.last_target.width() == 2 * fit1.width()
+    before, after, overlays, bar, drawings = main(check)
+    assert before and after, "the zoomed picture isn't bigger (before %s, after %s)" % (before, after)
+    assert overlays and bar, "the overlays or the cache bar moved while zoomed"
+    assert drawings, "drawings aren't zoomed with the picture"
+    return "picture and drawings 2x, overlays and cache bar in place"
+
+
+@scenario()
+def send_to_maya_puts_drawings_in_blue_pencil():
+    """Send to Maya (0.9.0b26-27): straight into Blue Pencil; on Maya 2024 by
+    filling in its import window. A window left open is closed after 12 s
+    so the test can't hang, and counts as a failure."""
+    zpath = os.path.join(HERE, "torture_blue_pencil.zip")
+
+    def make_zip():
+        from bgcache import drawing
+        from bgcache.player_common import QtGui, QtCore
+        stem = "torture_blue_pencil"
+        png = QtGui.QImage(drawing.BP_SIZE, drawing.BP_SIZE, QtGui.QImage.Format_ARGB32_Premultiplied)
+        png.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(png)
+        p.setPen(QtGui.QPen(QtGui.QColor(255, 120, 0), 12))
+        p.drawLine(100, 100, 900, 700)
+        p.end()
+        data = QtCore.QByteArray()
+        buf = QtCore.QBuffer(data)
+        buf.open(QtCore.QIODevice.WriteOnly)
+        png.save(buf, "PNG")
+        buf.close()
+        cam = CAM.strip("|")
+        with zipfile.ZipFile(zpath, "w") as z:
+            z.writestr("%s/%s_ink_%d.png" % (stem, cam, FIRST), bytes(data.data()))
+            z.writestr("%s/%s.xml" % (stem, stem), drawing.bp_xml(cam, [("ink", True, [(FIRST, "%s_ink_%d.png" % (cam, FIRST))])]))
+    main(make_zip)
+    told, closed = [], []
+
+    def send():
+        from bgcache.player_common import QtWidgets, QtCore
+
+        def safety():
+            for w in QtWidgets.QApplication.topLevelWidgets():
+                if w.isVisible() and isinstance(w, QtWidgets.QFileDialog) and "pencil" in (w.windowTitle() or "").lower():
+                    closed.append(w.windowTitle())
+                    w.reject()
+        QtCore.QTimer.singleShot(12000, safety)
+        tell = k()._tell_player
+        k()._tell_player = lambda text: (told.append(text), tell(text))
+        try:
+            k().blue_pencil_import(zpath, direct=True)
+        finally:
+            k()._tell_player = tell
+    main(send)
+    nodes = main(lambda: [n for n in cmds.ls() if "luePencil" in n])
+    version = main(lambda: cmds.about(version=True))
+    assert not closed, "Blue Pencil's import window stayed open (closed by the test after 12 s); Maya %s" % version
+    assert told and told[-1] == "Sent to Blue Pencil in your Maya", "the player was told: %r" % told
+    return "in Blue Pencil (Maya %s): %s" % (version, ", ".join(nodes[:3]) or "no nodes listed")
+
+
 @scenario(fresh=True)
 def start_with_only_mayas_own_cameras():
     main(lambda: build_scene(cameras=False))
@@ -795,10 +930,21 @@ def setup():
         sys.path[:] = [p for p in sys.path if os.path.normcase(HERE) not in os.path.normcase(p)]
         sys.path.insert(0, os.path.dirname(os.path.dirname(sorted(found, key=len)[0])))
     import bgcache
+    init = os.path.join(os.path.dirname(bgcache.__file__), "__init__.py")
+    try:
+        on_disk = [l.split('"')[1] for l in open(init) if l.startswith("__version__")][0]
+    except Exception:  # a .pyc-only install: nothing to compare
+        on_disk = bgcache.__version__
+    if on_disk != bgcache.__version__:
+        raise RuntimeError("this Maya is running bgcache %s but %s is installed: quit Maya, open it again, "
+                           "and run this test again" % (bgcache.__version__, on_disk))
+    if controller().get().running:
+        raise RuntimeError("bgcache is running: Stop it first (shelf button, right-click > Stop), then run this again")
     controller().get()        # made here, on Maya's main thread: its timers only run when made there
     report["version"] = bgcache.__version__
     report["package"] = os.path.dirname(bgcache.__file__)
     report["edition"] = "Full" if os.path.isdir(os.path.join(os.path.dirname(bgcache.__file__), "continuity")) else "Simple"
+    report["hidden_mayas_before"] = hidden_mayas()
     report["was"] = {"history": cmds.scriptEditorInfo(query=True, writeHistory=True),
                      "file": cmds.scriptEditorInfo(query=True, historyFilename=True)}
     open(HISTORY, "w").close()
@@ -837,7 +983,9 @@ def write_text():
         out.append("%-8s %-52s %5.1fs  %s" % (r["result"], r["name"].replace("_", " "), r["seconds"], r.get("said", "")))
         for e in r.get("errors") or []:
             out.append("           ! " + e)
-    out += ["", "left running at the end: %s" % ", ".join(report.get("left_running") or ["?"]), report.get("cleanup", "")]
+    out += ["", "background Mayas running: %s before the test, %s after" % (report.get("hidden_mayas_before"),
+                                                                       report.get("hidden_mayas_after")),
+            "left running at the end: %s" % ", ".join(report.get("left_running") or ["?"]), report.get("cleanup", "")]
     with open(TEXT, "w") as handle:
         handle.write("\n".join(out) + "\n")
 
@@ -881,6 +1029,7 @@ def run():
         tl = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], stdout=subprocess.PIPE, universal_newlines=True,
                             creationflags=0x08000000).stdout if os.name == "nt" else \
             subprocess.run(["ps", "-eo", "comm"], stdout=subprocess.PIPE, universal_newlines=True).stdout
+        report["hidden_mayas_after"] = hidden_mayas()
         report["left_running"] = sorted(l.split(",")[0].strip('"') for l in tl.splitlines() if "maya" in l.lower())
     except Exception:
         report["crashed"] = traceback.format_exc()[-1500:]
@@ -893,6 +1042,9 @@ def run():
         save()
         try:
             write_text()
+            with open(TEXT) as handle:
+                text = handle.read() + EYES_ONLY
+            maya.utils.executeDeferred(lambda: print("\n" + text))
         except Exception as error:
             report["text_error"] = repr(error)
             save()

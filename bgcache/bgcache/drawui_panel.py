@@ -244,17 +244,21 @@ class DrawPanel(QtWidgets.QWidget):
         lay.addWidget(scroll, 1)
 
     def _build_share(self, lay):
-        """Share: Export to Blue Pencil and Import."""
+        """Share: Send to Maya (b26: straight into Blue Pencil), Export and Import."""
         lay.addWidget(_head("Share"))
         row = QtWidgets.QHBoxLayout()
-        self.b_export = _button("Export to Blue Pencil...", "Save the visible layers as a Blue Pencil zip for Maya")
+        self.b_send = _button("Send to Maya", "Put the visible layers straight into Blue Pencil in your Maya "
+                                              "(Maya 2025.2 or later; older ones open Blue Pencil's import)")
+        self.b_send.clicked.connect(self.send_to_maya)
+        row.addWidget(self.b_send, 1)
+        self.b_export = _button("Export...", "Save the visible layers as a Blue Pencil zip, to keep or pass on")
         self.b_import = _button("Import", "Other people's drawings or a Blue Pencil zip")
         self.b_import.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.import_menu = QtWidgets.QMenu(self)
         self.import_menu.aboutToShow.connect(self.fill_import_menu)
         self.b_import.setMenu(self.import_menu)
         self.b_export.clicked.connect(self.export)
-        row.addWidget(self.b_export, 1)
+        row.addWidget(self.b_export)
         row.addWidget(self.b_import)
         lay.addLayout(row)
 
@@ -445,33 +449,62 @@ class DrawPanel(QtWidgets.QWidget):
         if path:
             self.drawer.add_blue(path)
 
-    def export(self):
+    def _export_to(self, path):
+        """Write the Blue Pencil zip; (frames, layers), or None after saying why."""
+        d = self.drawer
+        try:
+            if not os.path.isdir(os.path.dirname(path)):
+                os.makedirs(os.path.dirname(path))
+            return d.export_blue_pencil(path)
+        except Exception as error:
+            d.player._flash_message("Export failed: %s" % error, 6.0)
+            return None
+
+    def _can_export(self):
         d = self.drawer
         mine = d.mine_now()
         if mine is None or not (mine.drawn_frames() or d.ticks()):
             d.player._flash_message("Nothing visible to export")
-            return
+            return None
         if not d._gate():
             d.player._flash_message("No camera details from Maya: placement assumes the frame fills Blue Pencil's width", 5.0)
-        folder = os.path.dirname(mine.path)
-        default = os.path.join(folder, "bluepencil_%s_%s_%s.zip" % (
-            d.player.live_shot or "shot", d.cam(), time.strftime("%m%d_%H%M")))
+        return mine
+
+    def _zip_name(self, mine):
+        d = self.drawer
+        return os.path.join(os.path.dirname(mine.path), "bluepencil_%s_%s_%s.zip" % (
+            d.player.live_shot or "shot", d.cam(), time.strftime("%m%d_%H%M%S")))
+
+    def send_to_maya(self):
+        """b26: one click, no file dialog: the zip goes next to your drawings
+        and your Maya imports it into Blue Pencil."""
+        mine = self._can_export()
+        if mine is None:
+            return
+        path = self._zip_name(mine)
+        done = self._export_to(path)
+        if done is None:
+            return
+        self.drawer.player.send_cmd("bp_import", path=path, direct=True)
+        self.drawer.player._flash_message("%d drawings on %d layers: sending to Blue Pencil in your Maya..." % done, 4.0)
+
+    def export(self):
+        d = self.drawer
+        mine = self._can_export()
+        if mine is None:
+            return
         path, _filter = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Export to Blue Pencil", default, "Blue Pencil (*.zip)")
+            self, "Export to Blue Pencil", self._zip_name(mine), "Blue Pencil (*.zip)")
         if not path:
             return
         if not path.lower().endswith(".zip"):
             path += ".zip"
-        try:
-            if not os.path.isdir(os.path.dirname(path)):
-                os.makedirs(os.path.dirname(path))
-            frames, layers = d.export_blue_pencil(path)
-        except Exception as error:
-            d.player._flash_message("Export failed: %s" % error, 6.0)
+        done = self._export_to(path)
+        if done is None:
             return
         d.player.send_cmd("bp_import", path=path)
         d.player._flash_message("Saved %d drawings on %d layers. In Maya: pick the file in Blue Pencil's "
-                                "import (its path is on your clipboard)" % (frames, layers), 8.0)
+                                "import (its path is on your clipboard)" % done, 8.0)
 
     # ------------------------------------------------------------ refresh
     def refresh(self, rows=True):

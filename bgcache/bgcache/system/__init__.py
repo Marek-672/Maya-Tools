@@ -14,6 +14,8 @@ Every system file provides the same functions:
                                 (mayapy, ffmpeg) open no window
     retrying(fn)                fn(), retried briefly where the system can
                                 refuse a file another program has open
+    kill_tree(proc)             end a started program and everything it
+                                started (a studio launcher's Maya too)
 
 The rest of bgcache imports `from bgcache import system` and calls these;
 nothing else checks which system it's on. No Maya imports here.
@@ -33,3 +35,4 @@ find_mayapy = _impl.find_mayapy
 pid_alive = _impl.pid_alive
 hidden_console = _impl.hidden_console
 retrying = _impl.retrying
+kill_tree = _impl.kill_tree

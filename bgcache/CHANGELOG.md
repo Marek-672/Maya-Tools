@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 beta 28
+
+- **Zoom and pan in the player.** Hold your Maya 2D Pan/Zoom key (\\ unless
+  you changed it): middle-drag pans, right-drag zooms; tap it for the whole
+  frame and again to go back. The mouse wheel zooms at the pointer, and
+  double-click shows the whole frame. Drawings zoom with the picture, so you
+  can zoom in to draw a detail.
+- **Send to Maya** in the Draw strip: one click puts your drawings straight
+  into Blue Pencil in your Maya, with nothing to pick (on Maya 2024 bgcache
+  fills in Blue Pencil's import window for you).
+- **Fixed (Linux): a background Maya could be left running** after Stop
+  during start-up, when Maya is started through a launcher script.
+- The test tool `tools/maya_torture.py` now has 42 tests, including the
+  zoom and Blue Pencil, and checks no background Maya is left behind.
+
 ## 0.9.0 beta 25
 
 - **Animation layers.** Muting, soloing or changing the weight of a layer

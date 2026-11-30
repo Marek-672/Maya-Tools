@@ -29,10 +29,13 @@ class PaintMixin(object):
         target = view
         if img is not None and not img.isNull():
             target = self._paint_frame(p, view, img, live and not ref, frame, stale)
+            p.save()
+            p.setClipRect(view)
             if ref:
-                self._paint_drawings_on_ref(p, target, frame)
+                self._paint_drawings_on_ref(p, self.zoomed_target, frame)
             elif not live and self.drawer.place() is not None:      # b8: drawings on the shots around yours
-                self._paint_drawings_on_ref(p, target, int(seg.get("first") or 0) + local)
+                self._paint_drawings_on_ref(p, self.zoomed_target, int(seg.get("first") or 0) + local)
+            p.restore()
         else:
             p.setPen(QtGui.QColor(150, 150, 150))
             p.drawText(view, Qt.AlignCenter, self._no_frame_text(p, view, seg, live, ref))
@@ -46,7 +49,13 @@ class PaintMixin(object):
         Returns where the picture went."""
         scale = min(view.width() / float(img.width()), view.height() / float(img.height()))
         w, h = int(img.width() * scale), int(img.height() * scale)
-        target = QtCore.QRect((view.width() - w) // 2, (view.height() - h) // 2, w, h)
+        fit = QtCore.QRect((view.width() - w) // 2, (view.height() - h) // 2, w, h)
+        self._fit_rect = (float(fit.x()), float(fit.y()), float(fit.width()), float(fit.height()))
+        zx, zy, zw, zh = self.zoom.rect(self._fit_rect)          # b26: zoomed and panned
+        target = QtCore.QRect(int(round(zx)), int(round(zy)), int(round(zw)), int(round(zh)))
+        self.zoomed_target = target
+        p.save()
+        p.setClipRect(view)
         p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
         p.drawImage(target, img)
         if yours:
@@ -60,10 +69,11 @@ class PaintMixin(object):
                 self._paint_gate(p, target)
         if yours and getattr(self, "paused", False):
             p.fillRect(target, QtGui.QColor(190, 30, 30, 46))     # paused: a red tint over the picture
+        p.restore()
         if stale:
             p.setPen(QtGui.QPen(QtGui.QColor(220, 60, 60), 4))
-            p.drawRect(target.adjusted(2, 2, -2, -2))
-        return target
+            p.drawRect(fit.adjusted(2, 2, -2, -2))
+        return fit           # the overlays stay put while you zoom
 
     def _paint_drawings_on_ref(self, p, target, frame):
         """b4: your drawings stay on when your shot shows a department's
@@ -129,6 +139,8 @@ class PaintMixin(object):
             tag_y = self._overlay_tag(p, target, "FOCUS %d-%d" % self.focus_range, y=tag_y)
         if live and not self.sync:            # easy to miss otherwise (studio, b11)
             tag_y = self._overlay_tag(p, target, "SYNC OFF", y=tag_y)
+        if self.zoom.active():                # b26: so you never forget you're zoomed in
+            tag_y = self._overlay_tag(p, target, self.zoom.label(), y=tag_y)
         if live and self._outside_cut(frame):  # b8: animating past the cut
             self._overlay_tag(p, target, "OUTSIDE THE CUT %d-%d" % self._cut(), y=tag_y, color=OUTSIDE_CUT)
         banner = self._reload_banner()

@@ -185,7 +185,7 @@ class SyncMixin(object):
                 from bgcache import selftest
                 selftest.run()
             elif cmd == "bp_import":
-                self.blue_pencil_import(st.get("path"))
+                self.blue_pencil_import(st.get("path"), direct=bool(st.get("direct")))
             elif cmd == "stop":
                 cmds.evalDeferred(self.stop)       # after this poll returns
             elif cmd == "restart":
@@ -197,10 +197,24 @@ class SyncMixin(object):
         except Exception as error:
             om.MGlobal.displayWarning("bgcache: %s: %s" % (cmd, error))
 
-    def blue_pencil_import(self, path):
-        """The player saved a Blue Pencil zip: copy its path for you and open
-        Maya's Blue Pencil import dialog (the only way in; you pick the file)."""
+    def blue_pencil_import(self, path, direct=False):
+        """The player saved a Blue Pencil zip. direct (b26, Send to Maya):
+        put it straight into Blue Pencil here. Maya 2025.2 and later import a
+        file by name; Maya 2024 and earlier only have the import window, so
+        bgcache fills it in and confirms it the moment it opens (b26). If
+        that can't be done, the window stays for you, with the file's path on
+        your clipboard."""
         print("bgcache: Blue Pencil drawings saved to %s" % path)
+        slashed = (path or "").replace("\\", "/")   # Blue Pencil reads backslashes as escapes ("\\b...")
+        if direct and path:
+            try:
+                if not cmds.pluginInfo("bluePencil", query=True, loaded=True):
+                    cmds.loadPlugin("bluePencil", quiet=True)
+                cmds.bluePencilFrame(importArchive=slashed)
+                self._bp_sent()
+                return
+            except Exception as error:      # Maya before 2025.2: no importArchive; the window below
+                scene._ignored(error)
         try:
             from PySide6 import QtWidgets
         except ImportError:  # Maya 2024 and earlier (PySide2)
@@ -209,13 +223,57 @@ class SyncMixin(object):
             QtWidgets.QApplication.clipboard().setText(path or "")
         except Exception as error:
             scene._ignored(error)
+        filled = self._fill_bp_window(slashed) if direct else None
         try:
             cmds.bluePencilFrame(importFrames=True)
-            print("bgcache: the file's path is on your clipboard: paste it into the import dialog")
         except Exception as error:
             om.MGlobal.displayWarning(
                 "bgcache: could not open Blue Pencil's import (%s). Use Blue Pencil > Import "
                 "and pick %s" % (error, path))
+            return
+        if filled and filled.get("done"):
+            self._bp_sent()
+        elif direct:
+            self._tell_player("Pick the file in Blue Pencil's import (its path is on your clipboard)")
+            print("bgcache: the file's path is on your clipboard: paste it into the import dialog")
+        else:
+            print("bgcache: the file's path is on your clipboard: paste it into the import dialog")
+
+    def _bp_sent(self):
+        print("bgcache: the drawings are in Blue Pencil in this Maya")
+        self._tell_player("Sent to Blue Pencil in your Maya")
+
+    BP_WINDOW_WAIT_MS = 4000
+
+    def _fill_bp_window(self, path):
+        """Watch for Blue Pencil's import window (a Qt file window, "Import
+        Blue Pencil") while the command below runs, then pick `path` in it
+        and press Import. Returns a dict whose "done" says if it worked."""
+        try:
+            from PySide6 import QtCore, QtWidgets
+        except ImportError:  # Maya 2024 and earlier (PySide2)
+            from PySide2 import QtCore, QtWidgets
+        state = {"done": False, "tries": 0}
+
+        def attempt():
+            w = QtWidgets.QApplication.activeModalWidget()
+            if isinstance(w, QtWidgets.QFileDialog) and "pencil" in (w.windowTitle() or "").lower():
+                try:
+                    w.selectFile(path)
+                    edit = w.findChild(QtWidgets.QLineEdit, "fileNameEdit")
+                    if edit is not None:
+                        edit.setText(path)
+                    w.accept()
+                    state["done"] = True
+                except Exception as error:   # leave the window to you
+                    scene._ignored(error)
+                return
+            state["tries"] += 1
+            if state["tries"] * 100 < self.BP_WINDOW_WAIT_MS:
+                QtCore.QTimer.singleShot(100, attempt)
+
+        QtCore.QTimer.singleShot(100, attempt)
+        return state
 
     # ---------------------------------------------------------------- manual sync
     def push_selected(self):

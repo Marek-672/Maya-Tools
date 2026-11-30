@@ -42,3 +42,4 @@ def find_mayapy():
 pid_alive = linux.pid_alive       # same as Linux (POSIX)
 hidden_console = linux.hidden_console
 retrying = linux.retrying
+kill_tree = linux.kill_tree
