@@ -66,6 +66,21 @@ def hidden_console():
     return {"creationflags": CREATE_NO_WINDOW}
 
 
+def kill_tree(proc):
+    """End a program bgcache started, and everything it started (0.9.0b28):
+    a studio's .bat launcher would otherwise leave maya.exe running."""
+    import subprocess
+    try:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, timeout=10)
+    except (OSError, subprocess.SubprocessError):     # no taskkill: the program itself
+        pass
+    try:
+        proc.kill()
+    except OSError:                                    # already gone
+        pass
+
+
 def retrying(fn):
     """fn(), retried for up to RETRY_S on PermissionError."""
     deadline = time.time() + RETRY_S

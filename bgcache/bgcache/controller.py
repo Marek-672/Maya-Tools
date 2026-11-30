@@ -579,7 +579,7 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
             # Still loading (it can't act on "quit" until the scene is open):
             # end it outright. A plain terminate makes Maya write a crash file.
             if worker and worker.poll() is None:
-                worker.kill()
+                common.kill_tree(worker)        # b28: the launcher's Maya too
                 try:
                     worker.wait(5)
                 except Exception as error:

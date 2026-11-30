@@ -54,5 +54,5 @@ print("ok: 3,000 busy events -> %d trace line(s)" % len(lines))
 
 # forced end after Stop is a silent kill (no crash file, nothing saved)
 src = _source.source("controller")
-assert "worker.kill()" in src and "worker.terminate()" not in src
+assert "common.kill_tree(worker)" in src and "worker.terminate()" not in src    # b28: the launcher's Maya too
 print("ok: a background Maya still loading after Stop is ended silently (kill, not terminate)")

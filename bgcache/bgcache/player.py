@@ -60,12 +60,20 @@ class Canvas(QtWidgets.QWidget):
         if event.buttons() & Qt.LeftButton:
             self.player.scrub(self, event)
 
+    def wheelEvent(self, event):
+        if not self.player.canvas_wheel(self, event):
+            super(Canvas, self).wheelEvent(event)
+
     def mouseDoubleClickEvent(self, event):
         # b18: double-click the cache bar: cache the whole shot again
         if event.button() == Qt.LeftButton and \
                 self.player._point(event).y() >= self.height() - BAR_H - 4:
             self.player.set_focus(clear=True)
             self.player._flash_message("Caching the whole shot", 2.0)
+            return
+        if self.player.zoom.active() and not self.player.drawer.on:    # b26: back to the whole frame
+            self.player.zoom.reset()
+            self.update()
             return
         super(Canvas, self).mouseDoubleClickEvent(event)
 
@@ -234,6 +242,10 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         self.scrub_held = False
         self.input_mode = None       # "scrub", "draw" or "tablet" while a button is down
         self.last_target = None
+        from bgcache import zoom as _zoom
+        self.zoom = _zoom.Zoom()             # b26: zoom and pan in the picture
+        self.zoom_held = False
+        self._zoom_used = False
 
     def _load_settings(self):
         """Your saved player settings (sync, scrub sound, sound offset)."""
@@ -604,6 +616,10 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         if action == "scrub":
             self.scrub_held = True
             return
+        if action == "panzoom":                    # b26: held while you drag; a tap switches it off / on
+            if not event.isAutoRepeat():
+                self.zoom_held, self._zoom_used = True, False
+            return
         if action and not event.isAutoRepeat() or action in ("prev_frame", "next_frame"):
             if action == "prev_frame":
                 self._step(-1)
@@ -672,6 +688,13 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
     def keyReleaseEvent(self, event):
         if not event.isAutoRepeat() and self.keymap.is_key("scrub", event):
             self.scrub_held = False
+            return
+        if not event.isAutoRepeat() and self.keymap.is_key("panzoom", event):
+            self.zoom_held = False
+            if not self._zoom_used and self.zoom.scale > 1.0:
+                self.zoom.toggle()
+                self._flash_message("Zoom off: the whole frame" if not self.zoom.on else self.zoom.label().title(), 1.5)
+                self.canvas.update()
             return
         super(Player, self).keyReleaseEvent(event)
 

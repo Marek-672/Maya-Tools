@@ -48,7 +48,7 @@ class GpuRescueMixin(object):
         old = self.worker_proc
         try:
             if old and old.poll() is None:
-                old.kill()
+                common.kill_tree(old)           # b28: the launcher's Maya too
                 old.wait(10)
         except Exception as error:
             scene._ignored(error)
