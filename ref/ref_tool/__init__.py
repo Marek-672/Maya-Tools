@@ -3,7 +3,7 @@
 Open the window with:
     import ref_tool; ref_tool.show()
 """
-VERSION = "0.1.0b16"
+VERSION = "0.1.0b17"
 __version__ = VERSION
 
 

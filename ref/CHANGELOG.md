@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.0 beta 16
+## 0.1.0 beta 17
 - **First public release, and a new name: MKReference** (it was called Ref). The Python name is still
   `ref_tool`, so your button, takes, settings and planes carry over.
+- **Fixed: the takes column could get too narrow** on systems with a wide font.
 
 ## 0.1.0 beta 15
 - **Fixed: take cards doubling, and a deleted or other clip's take staying in the list** (Maya 2024).

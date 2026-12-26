@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version, as in ref/ref_tool/__init__.py (e.g. 0.1.0b16)"
+        description: "Version, as in ref/ref_tool/__init__.py (e.g. 0.1.0b17)"
         required: true
 
 permissions:

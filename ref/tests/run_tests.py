@@ -7,8 +7,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 bad = 0
-for name in ("test_core.py", "test_window.py"):
-    print("=== " + name, flush=True)
-    bad += subprocess.call([sys.executable, os.path.join(HERE, name)]) != 0
-print("ALL PASSED" if not bad else "%d file(s) with problems" % bad)
+for name, extra in (("test_core.py", {}), ("test_window.py", {}), ("test_window.py", {"REF_TEST_WIDE": "135"})):
+    print("=== " + name + (" (wide font)" if extra else ""), flush=True)
+    bad += subprocess.call([sys.executable, os.path.join(HERE, name)], env=dict(os.environ, **extra)) != 0
+print("ALL PASSED" if not bad else "%d run(s) with problems" % bad)
 sys.exit(1 if bad else 0)

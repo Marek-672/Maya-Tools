@@ -502,11 +502,13 @@ class RefWindow(QtWidgets.QWidget):
         try:
             # the side columns are never narrower than their cards and rows, so nothing is cut off at the right
             left = max(COL_MIN[0], self.takes_area.widget().minimumSizeHint().width() + 24 +
-                       self.takes_area.verticalScrollBar().sizeHint().width())
+                       self.takes_area.verticalScrollBar().sizeHint().width(),
+                       self.left_col.minimumSizeHint().width())    # wide system fonts need more
             if self.left_col.minimumWidth() != left:
                 self.left_col.setMinimumWidth(left)
             need = max(COL_MIN[2], self.row_list.minimumSizeHint().width() + 16 +
-                       self.rows_area.verticalScrollBar().sizeHint().width())
+                       self.rows_area.verticalScrollBar().sizeHint().width(),
+                       self.right_col.minimumSizeHint().width())
             if self.right_col.minimumWidth() != need:
                 self.right_col.setMinimumWidth(need)
             content = self.row_list.sizeHint().height() + 4

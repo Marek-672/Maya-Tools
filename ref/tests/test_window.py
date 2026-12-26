@@ -20,6 +20,11 @@ from ref_tool.qt import QtCore, QtWidgets, Qt, QT6            # noqa: E402
 import media as made                                          # noqa: E402
 
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+if os.environ.get("REF_TEST_WIDE"):                           # a system whose font is much wider
+    from ref_tool.qt import QtGui
+    wide = app.font()
+    wide.setLetterSpacing(QtGui.QFont.PercentageSpacing, float(os.environ["REF_TEST_WIDE"]))
+    app.setFont(wide)
 ERR = []
 sys.excepthook = lambda t, v, tb: (ERR.append("%s: %s" % (t.__name__, v)), sys.__excepthook__(t, v, tb))
 SHOTS = os.environ.get("REF_TEST_SHOTS")
