@@ -3,6 +3,7 @@
 Part of drawui.py (the Drawer and the drawing strip); see DEVELOPER.md."""
 from bgcache.drawui_common import *  # noqa: F401,F403 (Qt, drawing, profile, colours)
 from bgcache.drawui_icons import icon  # noqa: F401
+from bgcache.drawui_news import person_color
 
 # --------------------------------------------------------------------------
 # The side strip
@@ -220,8 +221,10 @@ class ElideLabel(QtWidgets.QLabel):
 
 
 class HeadRow(QtWidgets.QFrame):
-    """A heading in the layer list: "you", or a person you import (orange
-    with Update when they've saved newer drawings; Revert after an update)."""
+    """A heading in the layer list: you, or another person (b35): their
+    colour (the same as their ticks on the timeline), their name, the version
+    shown (v7, a dropdown of their last saves), the eye for all their layers,
+    and x to take them off your list."""
 
     def __init__(self, panel, row):
         super(HeadRow, self).__init__()
@@ -233,38 +236,64 @@ class HeadRow(QtWidgets.QFrame):
         lay.setSpacing(5)
         me = row["kind"] == "me"
         person = None if me else row["row"]
-        status = person["status"] if person else "current"
-        self.setProperty("update", "true" if status == "update" else "false")
-        pic = QtWidgets.QLabel()
-        pic.setPixmap(icon("person", "#f0c890" if status == "update" else ("#d6d6d6" if me else "#b9c7d6"),
-                           12).pixmap(12, 12))
-        lay.addWidget(pic)
-        key = d.cam() or ""
-        on = " · on %s" % key.split("@", 1)[1] if "@" in key else ""      # b8: drawing on another shot
-        dot = " \u25cf" if status == "update" else ""                   # b8: they've saved newer drawings
-        label = ElideLabel("%s (you)%s" % (d.user, on) if me else person["user"] + dot)
-        label.setStyleSheet("font-size: 12px; font-weight: bold; color: %s;" % (
-            "#f5d7a8" if status == "update" else "#f2f2f2"))
+        user = d.user if me else person["user"]
+        dot = QtWidgets.QLabel()
+        dot.setFixedSize(10, 10)
+        dot.setStyleSheet("background: %s; border-radius: 5px;" % person_color(user, d.user))
+        lay.addWidget(dot)
+        label = ElideLabel("%s (you)" % user if me else user)
+        label.setStyleSheet("font-size: 12px; font-weight: bold; color: #f2f2f2;")
         lay.addWidget(label, 1)
+        if person and person.get("new"):          # taken from the red count, not landed on yet
+            new = QtWidgets.QLabel("\u25cf new")
+            new.setStyleSheet("font-size: 11px; color: #ff6a5f;")
+            new.setToolTip("New: %s (the red dots on the timeline)" % drawing.frames_text(person["new"]))
+            lay.addWidget(new)
+        versions = d.my_versions() if me else d.person_versions(person)
+        if versions:
+            lay.addWidget(self._version_button(d, me, person, versions))
         if person:
             shown = d.person_visible(person)
             eye = _button(kind="eye" if shown else "eye_off", object_name="flat",
-                          tip=("Hide %s's drawings" if shown else "Show %s's drawings") % person["user"])
-            eye.clicked.connect(lambda: d.set_person_visible(person["user"], not d.person_visible(person)))
+                          tip=("Hide %s's drawings" if shown else "Show %s's drawings") % user)
+            eye.clicked.connect(lambda: d.set_person_visible(user, not d.person_visible(person)))
             lay.addWidget(eye)
-            if status == "update":
-                b = _button("Update", "%s has saved newer drawings: show them" % person["user"], object_name="update")
-                b.clicked.connect(lambda: d.update_person(person["user"]))
-                lay.addWidget(b)
-            elif status == "revert":
-                b = _button("Revert", "Go back to the %s drawings you had before updating" % person["user"],
-                            object_name="revert")
-                b.clicked.connect(lambda: d.revert_person(person["user"]))
-                lay.addWidget(b)
-            rm = _button(kind="x", tip="Remove %s from your list (their files are untouched)" % person["user"],
+            rm = _button(kind="x", tip="Take %s off your list for this shot (their files are untouched)" % user,
                          object_name="flat")
             rm.clicked.connect(lambda: d.remove_row(self.key))
             lay.addWidget(rm)
+
+    def _version_button(self, d, me, person, versions):
+        """b35 (Marek): "v7 ▾": the version number on the row, the details
+        in the dropdown (v7 · Tue 10:42 · over P v008)."""
+        if me:
+            number = d.viewing_old()
+            number = versions[0]["number"] if number is None else number
+            old = d.viewing_old() is not None
+        else:
+            number = d.shown_number(person)
+            old = person.get("old") is not None
+        b = QtWidgets.QToolButton()
+        b.setObjectName("versionButton")
+        b.setProperty("old", "true" if old else "false")
+        b.setText("v%d \u25be" % number)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        b.setToolTip("Your saves on this shot: pick one to look at it" if me else
+                     "%s's saves on this shot: pick one to look at it" % person["user"])
+        menu = QtWidgets.QMenu(b)
+        for i, v in enumerate(versions):
+            text = drawing.version_text(v) + ("   (newest)" if i == 0 else "")
+            act = menu.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(v["number"] == number)
+            if me:
+                act.triggered.connect(lambda _=False, path=v["path"]: d.view_my_version(path))
+            else:
+                act.triggered.connect(lambda _=False, path=v["path"], u=person["user"]:
+                                      d.view_person_version(u, path))
+        b.setMenu(menu)
+        return b
 
 
 class LayerRow(QtWidgets.QFrame):

@@ -102,6 +102,6 @@ assert "self.send_cmd(action)" in src
 d = _source.source("drawui")
 assert "step_drawing(s)" in d and "b_next_drawing" in d and "b_prev_drawing" in d
 # B marks: full-height 3 px ticks with a dark edge
-assert "QtCore.QRect(x - 1, bar.y(), 3, bar.height()), TICK)" in src
+assert "QtCore.QRect(x - 1, bar.y(), 3, bar.height()), QtGui.QColor(color))" in src   # b35: each person's colour
 assert "QtCore.QRect(x - 2, bar.y(), 5, bar.height()), TICK_EDGE)" in src
 print("ok: keys, Draw panel buttons and full-height marks are wired up")

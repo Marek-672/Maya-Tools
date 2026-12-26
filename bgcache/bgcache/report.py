@@ -1,4 +1,4 @@
-"""Help > Report a problem (0.9.0b3).
+"""bgcache > Report a problem (0.9.0b3).
 
 Gathers what's useful for working out a problem into one zip: what you wrote,
 versions and system, the session's logs (worker, player, trace), the newest

@@ -74,5 +74,5 @@ print("ok: the range text gives the cut and the frames outside it; OUTSIDE THE C
 common.write_json_atomic(P.p["cameras"], {"checked": ["|shotCam"], "view": "|shotCam"})
 with mock.patch.object(pl.Player, "_poll", lambda self: None):
     P4 = pl.Player(session)
-assert P4.view == "|shotCam" and P4.segments and P4.drawer.place()["key"] == "shotCam"
+assert P4.view == "|shotCam" and P4.segments and P4.drawer.place()["key"] == "shot"
 print("ok: the player opens with a camera already picked (the strip asks before the reel exists)")

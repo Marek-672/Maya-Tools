@@ -167,7 +167,12 @@ class ReelMixin(object):
         if getattr(self, "range_label", None) is not None:
             self.range_label.set_texts(self._range_texts())
             where = {"studio": "the studio's shot settings", "outer range": "your Maya's outer range (the range slider's ends)",
-                     "playback range": "your Maya's playback range"}.get(self.cfg.get("range_from"), "your Maya")
+                     "playback range": "your Maya's playback range",
+                     "published": "the published cut (%s)" % os.path.basename(self.cfg.get("cut_file") or "")
+                     }.get(self.cfg.get("range_from"), "your Maya")
+            studio = self.cfg.get("studio_cut")
+            if studio:            # b36: the launcher's numbers disagree: said, not hidden
+                where += "; the studio's launcher says %d-%d" % tuple(studio)
             cut = self._cut()
             self.range_label.setToolTip("The shot: %d-%d, from %s.%s" % (
                 tuple(self.cfg.get("cut") or (self.start, self.end)) + (where,

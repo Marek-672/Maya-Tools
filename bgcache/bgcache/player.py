@@ -35,6 +35,10 @@ from bgcache.player_reel import ReelMixin
 from bgcache.player_session import SessionMixin
 from bgcache.player_input import InputMixin
 from bgcache.player_paint import PaintMixin
+from bgcache.player_picture import PictureMixin
+from bgcache.player_update_note import UpdateNoteMixin
+from bgcache.player_draw_button import DrawButtonMixin
+from bgcache.player_loading import LoadingMixin
 
 
 class Canvas(QtWidgets.QWidget):
@@ -150,6 +154,10 @@ class NoContinuity(object):
     def open_setup(self):
         pass
 
+    def stage(self, shot, on):
+        """b35: the red count adds shots to continuity; without it there are none."""
+        pass
+
 
 def _continuity_part():
     """The add-on's Continuity class, or NoContinuity if it isn't installed
@@ -166,7 +174,8 @@ def _continuity_part():
 # --------------------------------------------------------------------------
 # Player
 # --------------------------------------------------------------------------
-class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintMixin,
+class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintMixin, PictureMixin,
+             UpdateNoteMixin, DrawButtonMixin, LoadingMixin,
              _continuity_part(), QtWidgets.QWidget):
     def __init__(self, session, controller_pid=None):
         """The player for one session (session folder name); controller_pid:
@@ -181,7 +190,7 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         self.start = int(self.cfg.get("start", 1))
         self.end = int(self.cfg.get("end", 1))
         self.fps = float(self.cfg.get("fps") or 24.0)
-        self.height_px = int(self.cfg.get("height") or 540)
+        self.height_px = common.DRAW_SPACE[1]     # neighbouring shots' movies: 540 high, whatever the picture size (b30)
 
         # live frames per camera (from the background Maya)
         self.data = collections.defaultdict(dict)
@@ -318,6 +327,7 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         lay.setSpacing(0)
         lay.addWidget(self._build_toolbar())
         lay.addWidget(self._build_reload_question())      # b21: shown when Refresh finds the scene changed
+        lay.addWidget(self._build_update_note())          # b30: another bgcache was installed meanwhile
         self._continuity_widget(lay)         # continuity shot strip (add-on)
         self._build_picture(lay)
         lay.addWidget(self._build_transport())
@@ -358,59 +368,61 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         return button, menu
 
     def _build_menus(self, row):
-        """bgcache, View and Help, in the usual order (bgcache is like File)."""
-        # -- bgcache (like File): what to send, restart, stop
-        self.b_app, app_menu = self._menu_word(row, "bgcache", "Reload scene, restart, stop")
-        # b21: Push selected is gone (Refresh sends the unkeyed values of what you've selected);
-        # Reload scene is here for when you want it without Refresh asking.
+        """b30: one bgcache menu (it was bgcache, View and Help), in sections:
+        VIEW, SOUND, SCENE, HELP, then Restart / Stop at the bottom, where a
+        stray click is least likely, and the version. Not called File: File
+        means Open / Save, which the player hasn't got."""
+        self.b_app, app_menu = self._menu_word(row, "bgcache", "View, sound, scene, help, restart and stop")
+        self.app_menu = app_menu
+        self.help_menu = app_menu             # Check for updates puts its answer under itself (player_menus)
+        self.b_help = self.b_app
+        # -- VIEW: the picture
+        _menu_section(app_menu, "View")
+        self.gate_mask = bool(self.prefs.get("gate_mask", True))
+        self.b_gate = _check_item(app_menu, "Film gate", self.gate_mask, self._set_gate_mask,
+                                  "Darken what's outside the camera's film gate (out of shot)")
+        self.b_top = _check_item(app_menu, "Keep on top (T)", False, lambda c: self._set_on_top(c))
+        clear = app_menu.addAction("Clear focus range (cache the whole shot)", lambda: self.set_focus(clear=True))
+        clear.setToolTip("I / O set the start / end at the frame you're on; drag the handles on the cache bar; "
+                         "double-click the bar to clear")
+        # -- SOUND
+        app_menu.addSeparator()
+        _menu_section(app_menu, "Sound")
+        self.b_scrub = _check_item(app_menu, "Sound while scrubbing", self.scrub_on,
+                                   lambda c: self._set_scrub(c), "Sound while scrubbing and stepping")
+        app_menu.addAction("Sync test", self.toggle_sync_test)
+        app_menu.addAction("Reset sound offset", lambda: self._set_offset(0.0))
+        # -- SCENE (b21: Reload scene is here for when you want it without Refresh asking)
+        app_menu.addSeparator()
+        _menu_section(app_menu, "Scene")
         reload_item = app_menu.addAction("Reload scene", self.reload_scene)
         reload_item.setToolTip("Copy your scene to the background Maya again. Refresh asks for this when it sees the "
                                "scene has changed; here for the changes it can't see. Takes about as long as Start.")
-        # b22: Show and Hide are buttons on the bar now (with their lists).
         if self.has_continuity:
             app_menu.addAction("Set up continuity...", self.open_setup)
+        # -- HELP: checks, updates
         app_menu.addSeparator()
+        _menu_section(app_menu, "Help")
+        app_menu.addAction("Self-test", lambda: self._maya_cmd(
+            "selftest", "Self-test running: the report prints in your Maya's Script Editor in about a minute"))
+        app_menu.addAction("Report a problem...", self.report_problem)
+        rerender = app_menu.addAction("Re-render all", lambda: self._maya_cmd("rerender", "Re-rendering all frames"))
+        rerender.setToolTip("Troubleshooting: redo every frame of the cache")
+        self._update_item = app_menu.addAction("Check for updates", self.check_for_update)
+        self._update_item.setVisible(bool(self._update_source()))
+        self._update_lines = []        # what the last check found, shown under it
+        self._update_sep = app_menu.addSeparator()
+        # -- Restart / Stop, then the version
         app_menu.addAction("Restart bgcache", lambda: self._maya_cmd(
             "restart", "Restarting: the player reopens in a moment"))
         app_menu.addAction("Stop bgcache", self.stop_bgcache)
-
-        # -- View: the picture, and sound settings
-        self.b_view, view_menu = self._menu_word(row, "View", "Film gate, drawings, keep on top, sound settings")
-        self.gate_mask = bool(self.prefs.get("gate_mask", True))
-        self.b_gate = _check_item(view_menu, "Film gate", self.gate_mask, self._set_gate_mask,
-                                  "Darken what's outside the camera's film gate (out of shot)")
-        self.b_drawings = _check_item(view_menu, "Show drawings", self.drawer.show, self._set_show_drawings)
-        self.b_top = _check_item(view_menu, "Keep on top (T)", False, lambda c: self._set_on_top(c))
-        view_menu.addSeparator()
-        _menu_section(view_menu, "Focus range")
-        clear = view_menu.addAction("Clear focus range (cache the whole shot)", lambda: self.set_focus(clear=True))
-        clear.setToolTip("I / O set the start / end at the frame you're on; drag the handles on the cache bar; "
-                         "double-click the bar to clear")
-        view_menu.addSeparator()
-        _menu_section(view_menu, "Sound")
-        self.b_scrub = _check_item(view_menu, "Sound while scrubbing", self.scrub_on,
-                                   lambda c: self._set_scrub(c), "Sound while scrubbing and stepping")
-        view_menu.addAction("Sync test", self.toggle_sync_test)
-        view_menu.addAction("Reset sound offset", lambda: self._set_offset(0.0))
-
-        # -- Help: checks, updates, version
-        self.b_help, help_menu = self._menu_word(row, "Help", "Self-test, updates, version")
-        help_menu.addAction("Self-test", lambda: self._maya_cmd(
-            "selftest", "Self-test running: the report prints in your Maya's Script Editor in about a minute"))
-        help_menu.addAction("Report a problem...", self.report_problem)
-        rerender = help_menu.addAction("Re-render all", lambda: self._maya_cmd("rerender", "Re-rendering all frames"))
-        rerender.setToolTip("Troubleshooting: redo every frame of the cache")
-        self.help_menu = help_menu
-        self._update_item = help_menu.addAction("Check for updates", self.check_for_update)
-        self._update_item.setVisible(bool(self._update_source()))
-        self._update_lines = []        # what the last check found, shown under it
-        self._update_sep = help_menu.addSeparator()
-        about = help_menu.addAction("About bgcache %s (%s)" % (__version__, "Full" if self.has_continuity
-                                                               else "Simple"))     # b4: which edition
+        app_menu.addSeparator()
+        about = app_menu.addAction("About bgcache %s (%s)" % (__version__, "Full" if self.has_continuity
+                                                              else "Simple"))     # b4: which edition
         about.setEnabled(False)
 
     def _build_view_buttons(self, row):
-        """What you see: the camera menu and Draw."""
+        """What you see: the camera menu. (b33: Draw is on the playback bar.)"""
         self.cam_button = _tool("no camera", tip="Tick cameras to cache them; click a name to view it")
         self.cam_button.setMinimumWidth(120)
         self.cam_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
@@ -418,12 +430,6 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         self.cam_menu.aboutToShow.connect(self._fill_camera_menu)
         self.cam_button.setMenu(self.cam_menu)
         row.addWidget(self.cam_button)
-        self.b_draw = _tool("Draw", True, "Draw over the picture (D)")
-        self.b_draw.setIcon(self.drawui.icon("pen"))
-        self.b_draw.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.b_draw.setObjectName("drawButton")
-        self.b_draw.clicked.connect(lambda c: self.drawer.set_on(c))
-        row.addWidget(self.b_draw)
 
     def _build_cache_buttons(self, row):
         """Refresh (b21: the one button; Reload scene is in the bgcache menu,
@@ -528,7 +534,7 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
         """Loop, Sound and Sync: built with the toolbar, placed on the
         playback bar (_build_transport)."""
         self.b_loop = _tool("Loop", True, "Loop (L)")
-        self.b_sound = _tool("Sound", True, "Sound on/off (M). Sound settings: View menu")
+        self.b_sound = _tool("Sound", True, "Sound on/off (M). Sound settings: bgcache menu")
         self.b_sync = _tool("Sync", True, "Time sync with Maya. Off shows SYNC OFF on the picture. "
                                          "(No single-letter key: S is Set Key in Maya.)")
         self.b_loop.setChecked(self.loop)
@@ -584,7 +590,12 @@ class Player(MenusMixin, RangeMixin, ReelMixin, SessionMixin, InputMixin, PaintM
             row.addWidget(b)
         row.addSpacing(12)
         row.addWidget(self.status_label, 2)
+        self._build_reload_bar(row)          # b33: Reload scene's bar, beside "Reloading"
         row.addSpacing(12)
+        self._build_draw_button(row)         # b33: Draw | eye, with the red count
+        row.addSpacing(6)
+        self._build_picture_size(row)        # b30: 1080p / 720p / 540p
+        row.addSpacing(10)
         self.range_label = FitLabel(elide=Qt.ElideMiddle)
         self.range_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.range_label, 1)
@@ -725,6 +736,12 @@ def main(argv=None):
     pid = int(argv[2]) if len(argv) > 2 else None
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(argv)
     _name_and_icon(app)
+    try:                               # b29: for "the player's writing is the wrong size" reports
+        screen = app.primaryScreen()
+        print("bgcache player: screen scale %.2f, QT_SCALE_FACTOR %s" % (
+            screen.devicePixelRatio() if screen else 0, os.environ.get("QT_SCALE_FACTOR", "-")))
+    except Exception as error:  # only a log line
+        print("bgcache player: screen scale unknown (%s)" % error)
     from bgcache import theme
     theme.apply(app, QtGui, QtWidgets)     # dialogs and popups dark too
     window = Player(session, pid)

@@ -39,7 +39,7 @@ All three run on the same machine as the same user. The hidden Maya and the play
 |---|---|---|---|---|
 | `config.json` | your Maya | hidden Maya, player | Scene copy path, frame range, fps, cameras, sound, your viewport settings and renderer, GPU choice, plug-ins to load, size and quality of the cache | At Start and at Reload scene |
 | `inbox/<time>_<n>.json` | your Maya (the player's buttons go through your Maya; only Stop, if your Maya doesn't answer within 4 s, writes `quit` here itself) | hidden Maya, which deletes each one after reading | One message each, for example `curves` (key data of edited curves), `statics` (unkeyed values, display, visibility, image planes, GPU), `curve_shapes` (path curve CVs), `delete_curves`, `reload`, `pause`, `selftest`, `quit` | On each edit, after a short pause while you work |
-| `status.json` | hidden Maya | your Maya, player | State, dirty frames and a frame version per camera, warnings, GPU state, the hidden Maya's process id | When something changes, plus a heartbeat every 1 s |
+| `status.json` | hidden Maya | your Maya, player | State, dirty frames and a frame version per camera, warnings, GPU state, the hidden Maya's process id, the picture size it renders at (b30) | When something changes, plus a heartbeat every 1 s |
 | `frames/<camera>/f.<frame>.jpg` | hidden Maya | player | The cached frames: JPEG, 960×540, quality 85 by default | Each batch of 1 to 12 frames |
 | `cameras.json` | player | hidden Maya | Which cameras to cache, which one you're viewing, and the focus range (the frames to cache now) | When you change them |
 | `player_time.json` | player | your Maya, checked every 150 ms | The player's current frame (Sync) | While you play, scrub or step |
@@ -47,6 +47,7 @@ All three run on the same machine as the same user. The hidden Maya and the play
 | `maya_range.json` | your Maya | player | Your playback range (0.9.0b8): shown on the player's bar; with Sync on it is the player's focus. The other way, with Sync on, the player's focus (in `cameras.json`) sets your playback range | When your range changes |
 | `player_close.json` (+ `.answer`) | your Maya | player | Stop, opening another scene or quitting Maya (0.9.0b8): the player asks to save unsaved drawings, answers "asking" then "closing", and closes; your Maya waits for that | When bgcache stops from your Maya |
 | `refresh_note.json` | your Maya | player | 0.9.0b21: the orange note next to Refresh ("Scene changed: a reference was added") and the question a Refresh raises when the scene needs reloading (what changed, how long the last reload took) | When Maya reports a change; at each Refresh |
+| `installed.json` | your Maya | player | 0.9.0b30: a newer bgcache was installed while this Maya runs the old one (version installed, version running); the player offers Restart bgcache | About once a minute, only when newer |
 | `cache_lists.json` | your Maya | player | 0.9.0b22: what Show selected and Hide selected are holding, for the lists under the buttons' arrows. Session only: never written to your preferences | When you use them |
 | `player_cmd.json` (+ `.done`) | player | your Maya, checked every 150 ms; it writes `.done` back | Buttons that need your Maya: Refresh, Reload scene, Re-render all, Push selected, next/previous key, Stop, Restart, Self-test, Update | When you press them |
 

@@ -3,6 +3,7 @@
 Part of drawui.py (the Drawer and the drawing strip); see DEVELOPER.md."""
 from bgcache.drawui_common import *  # noqa: F401,F403 (Qt, drawing, profile, colours)
 from bgcache.drawui_icons import paint_strokes  # noqa: F401
+from bgcache.drawui_news import person_color, MY_COLOR
 
 ONION_ALPHA, ONION_FADE = 0.3, 0.6      # the nearest ghost's opacity; each one further is this much fainter
 
@@ -36,10 +37,17 @@ class StrokesMixin(object):
         if frame is None or mine is None:
             self.player._flash_message(self._why_not_here())
             return False
+        if self.viewing_old() is not None:  # b35: drawing on an old save of yours: it becomes your newest
+            self.copy_forward()
+            mine = self.mine_now()
+            if self.panel is not None:
+                self.panel.refresh()
         why = mine.drawable()
         if why:
             self.player._flash_message("Can't draw: %s" % why)
             return False
+        if not self.show:                  # b34: a stroke never vanishes: the eye opens
+            self.set_show(True)
         if self.selected is not None:      # drawing goes to your layer: highlight it again
             self.selected = None
             if self.panel is not None:
@@ -100,27 +108,61 @@ class StrokesMixin(object):
             if pos is not None and len(stroke["p"]) > 1:
                 stroke["p"].append([round(pos[0], 2), round(pos[1], 2), stroke["p"][-1][2]])
         if mine.add_stroke(self.frame, stroke):
+            mine.over = self.over_now() or mine.over
             self.edited()
         self.changed()
+
+    def over_now(self):
+        """What's on screen to draw over (b35, saved with your drawings):
+        "live" for the live cache, else the movie's label (P v008)."""
+        pl = self.player
+        try:
+            seg, _local = pl._locate(pl.pos) if getattr(pl, "segments", None) else ({"kind": "live"}, 0)
+        except Exception:  # player not set up yet
+            return ""
+        label = getattr(pl, "_footage_label", None)
+        if seg["kind"] == "live":
+            ref = getattr(pl, "live_ref_ready", None) if seg.get("ref") else None
+            info = (ref or {}).get("info") if ref else None
+            return (label(info) if (label and info) else (pl.live_ref or "")) if seg.get("ref") else "live"
+        info = (getattr(pl, "infos", {}) or {}).get(seg.get("shot"))
+        return label(info) if (label and info) else ""
+
+    def my_layers(self, cam=None):
+        """Your Drawings on screen: an old save you picked (view-only), or
+        your current one."""
+        cam = cam or self.cam()
+        return self.old_mine.get(cam) or self.mine_now(cam)
 
     # ------------------------------------------------------------ painting
     def ticks(self, cam=None):
         """Frames with drawings in visible rows (for the cache bar); cam: a
         key from place() (default: where you are)."""
+        return set(self.tick_marks(cam))
+
+    def tick_marks(self, cam=None):
+        """b35: {frame: colour} of visible drawings, each person's own colour
+        (yours blue); nothing with the eye shut. Where two people drew on the
+        same frame, yours wins, then the first in the list."""
         if not self.show:
-            return set()
+            return {}
         cam = cam or self.cam()
-        mine = self.mine_now(cam)
+        mine = self.my_layers(cam)
         if mine is None:
-            return set()
-        out = set(mine.drawn_frames())
-        for row in self.people.get(cam, []):
-            for layer in row["drawings"].layers:
-                if self.layer_view(row, layer)[0]:
-                    out.update(int(k) for k in layer["frames"])
+            return {}
+        out = {}
         for b in self.blue.get(cam, []):
             if b.visible:
-                out |= set(b.frames)
+                for f in b.frames:
+                    out[int(f)] = "#b9c7d6"
+        for row in reversed(self.people.get(cam, [])):
+            color = person_color(row["user"], self.user)
+            for layer in row["drawings"].layers:
+                if self.layer_view(row, layer)[0]:
+                    for k in layer["frames"]:
+                        out[int(k)] = color
+        for f in mine.drawn_frames():
+            out[int(f)] = MY_COLOR
         return out
 
     PAPER_COLOR = (255, 255, 255)
@@ -140,7 +182,7 @@ class StrokesMixin(object):
 
     def paint(self, p, target, frame):
         """Drawings over the live frame drawn in `target` (canvas pixels)."""
-        mine = self.mine_now()
+        mine = self.my_layers()
         if mine is None:
             return
         place = self.place() or {}

@@ -885,9 +885,182 @@ def a_one_frame_shot():
 def a_shot_that_starts_before_frame_zero():
     main(lambda: build_scene(first=-10, last=5))
     start()
+    wait(lambda: len(versions()) >= 16, 60)      # start() can return before the camera is in the status
     got = sorted(int(f) for f in versions())
     assert got == list(range(-10, 6)), "frames cached: %s" % got
     return "16 frames, -10 to 5"
+
+
+
+# ------------------------------------------------------------------ image planes (b33) and edit order
+def _png(path, rgb=(200, 120, 40), w=64, h=36):
+    import struct, zlib
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    with open(path, "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    return path
+
+
+def _refresh():
+    main(lambda: k().refresh_display())
+
+
+@scenario()
+def a_free_image_plane_made_after_start():
+    img = _png(os.path.join(HERE, "torture_card.png"))
+    n = len(log_lines())
+    def make():
+        tr = cmds.rename(cmds.imagePlane(fileName=img)[0], "tortureCard")
+        cmds.setAttr(tr + ".translate", 0, 2, -5)
+        return tr
+    main(make)
+    _refresh()
+    assert wait_log("image plane tortureCard added (free", 60, n) is not None, "the free plane was not copied"
+    took = wait_clean(90)
+    n = len(log_lines())
+    main(lambda: cmds.delete("tortureCard"))
+    _refresh()
+    assert wait_log("image plane tortureCard removed", 60, n) is not None, "deleting it was not followed"
+    return "copied by Refresh, clean in %ss; deleting it followed" % took
+
+
+@scenario()
+def a_free_image_plane_under_a_group():
+    img = _png(os.path.join(HERE, "torture_card2.png"), (40, 120, 200))
+    n = len(log_lines())
+    def make():
+        grp = cmds.group(empty=True, name="tortureCards")
+        cmds.setAttr(grp + ".translateY", 3)
+        tr = cmds.rename(cmds.imagePlane(fileName=img)[0], "tortureCard2")
+        cmds.parent(tr, grp)
+    main(make)
+    _refresh()
+    line = wait_log("image plane tortureCard2 added (free, under", 60, n)
+    assert line is not None, "the grouped free plane was not copied under its group: %s" % [
+        l for l in log_lines()[n:] if "image plane" in l or "tortureCard" in l][-3:]
+    took = wait_clean(90)
+    main(lambda: cmds.delete("tortureCards"))
+    _refresh()
+    return "copied under its group, clean in %ss" % took
+
+
+@scenario()
+def a_camera_image_plane_made_after_start():
+    img = _png(os.path.join(HERE, "torture_plate.png"), (90, 160, 90))
+    n = len(log_lines())
+    def make():
+        shape = cmds.listRelatives("shotCam", shapes=True, type="camera", fullPath=True)[0]
+        cmds.rename(cmds.imagePlane(camera=shape, fileName=img)[0], "torturePlate")
+    main(make)
+    _refresh()
+    assert wait_log("image plane torturePlate added on", 60, n) is not None, "the camera plane was not copied"
+    took = wait_clean(90)
+    n = len(log_lines())
+    main(lambda: cmds.delete("torturePlate"))
+    _refresh()
+    assert wait_log("image plane torturePlate removed", 60, n) is not None, "deleting it was not followed"
+    return "copied by Refresh, clean in %ss; deleting it followed" % took
+
+
+EDL = """TITLE: torture
+FCM: NON-DROP FRAME
+
+001  A030_C002 V     C        01:00:00:00 01:00:02:00 00:00:00:00 00:00:02:00
+* FROM CLIP NAME: sq010_0030_anim_v012.mov
+002  A010_C001 V     C        01:00:00:00 01:00:02:00 00:00:02:00 00:00:04:00
+* FROM CLIP NAME: sq010_0010_anim_v003.mov
+003  AX       AA     C        00:00:00:00 00:00:04:00 00:00:00:00 00:00:04:00
+004  A020_C005 V     C        01:00:00:00 01:00:01:12 00:00:04:00 00:00:05:12
+* FROM CLIP NAME: sq010_0020_layout_v001.mov
+005  A030_C002 V     C        01:00:02:00 01:00:03:00 00:00:05:12 00:00:06:12
+* FROM CLIP NAME: sq010_0030_anim_v012.mov
+"""
+
+
+def _xmeml(names):
+    items = "".join('<clipitem id="c%d"><name>%s</name><start>%d</start><end>%d</end><in>0</in><out>%d</out>'
+                    '<file id="f%d"><name>%s</name><pathurl>file:///E:/movies/%s</pathurl></file></clipitem>'
+                    % (i, n, i * 48, i * 48 + 48, 48, i, n, n) for i, n in enumerate(names))
+    audio = '<clipitem id="a1"><name>sq010_0099_temp_music.wav</name><start>0</start><end>200</end></clipitem>'
+    return ('<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE xmeml><xmeml version="4"><sequence id="s1">'
+            '<name>torture cut</name><rate><timebase>24</timebase></rate><media>'
+            '<video><track>%s</track></video><audio><track>%s</track></audio></media></sequence></xmeml>'
+            % (items, audio))
+
+
+def _fcpxml(names):
+    clips = "".join('<asset-clip ref="r%d" name="%s" offset="%d/24s" duration="48/24s"/>' % (i, n, i * 48)
+                    for i, n in enumerate(names))
+    return ('<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE fcpxml><fcpxml version="1.10"><library><event>'
+            '<project name="torture"><sequence><spine>%s</spine></sequence></project></event></library></fcpxml>'
+            % clips)
+
+
+@scenario()
+def edit_order_from_edl_premiere_resolve_and_fcpx():
+    from bgcache.continuity import edit_order
+    pattern = r"(?P<shot>sq\d+_\d{4})"
+    shots = ["sq010_0010", "sq010_0020", "sq010_0030", "sq010_0040"]
+    folder = os.path.join(HERE, "edits")
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    cut = ["sq010_0030_anim_v012.mov", "sq010_0010_anim_v003.mov", "sq010_0020_layout_v001.mov",
+           "sq010_0030_anim_v012.mov"]
+    files = {"torture.edl": EDL, "premiere.xml": _xmeml(cut), "resolve.xml": _xmeml(cut).replace(
+        '<xmeml version="4">', '<xmeml version="5">'), "fcpx.fcpxml": _fcpxml(cut)}
+    want = ["sq010_0030", "sq010_0010", "sq010_0020", "sq010_0040"]
+    got = {}
+    for name, text in files.items():
+        path = os.path.join(folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        got[name] = edit_order.sort_shots(list(shots), path, pattern)
+    bad = dict((n, g) for n, g in got.items() if g != want)
+    assert not bad, "wrong order: %s" % bad
+    time.sleep(1.1)                                  # a newer export of the same file is read again
+    path = os.path.join(folder, "premiere.xml")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(_xmeml(["sq010_0040_anim_v001.mov"] + cut))
+    again = edit_order.sort_shots(list(shots), path, pattern)
+    assert again[0] == "sq010_0040", "a changed export was not read again: %s" % again
+    broken = os.path.join(folder, "broken.xml")
+    with open(broken, "w") as handle:
+        handle.write("<xmeml><sequence>")
+    fallback = edit_order.sort_shots(list(shots), broken, pattern)
+    assert fallback == shots, "a broken export did not fall back to name order: %s" % fallback
+    return "EDL, Premiere XML, Resolve XML, FCPX all %s; re-read on change; broken file falls back" % (
+        " > ".join(s[-4:] for s in want))
+
+
+
+@scenario(fresh=True)
+def repainted_skin_weights_ask_for_a_reload():
+    def make():
+        build_scene()
+        cyl = cmds.polyCylinder(name="tortureArm", h=8, sy=8)[0]
+        cmds.select(clear=True)
+        j1 = cmds.joint(name="tortureJ1", p=(0, -4, 0))
+        j2 = cmds.joint(name="tortureJ2", p=(0, 4, 0))
+        cmds.skinCluster(j1, j2, cyl, name="tortureSkin", toSelectedBones=True)
+        cmds.select(clear=True)
+    main(make)
+    start()
+    def paint():
+        cmds.skinPercent("tortureSkin", "tortureArm.vtx[0:20]", transformValue=[("tortureJ2", 1.0)])
+    main(paint)
+    assert wait(lambda: "skin weights" in (read("refresh_note").get("note") or ""), 15) is not None, \
+        "no note: %r" % read("refresh_note")
+    asked = main(lambda: k().changed_structure())
+    assert "skin weights repainted" in asked, asked
+    t0 = time.time()
+    main(lambda: [cmds.skinPercent("tortureSkin", "tortureArm.vtx[%d]" % i, transformValue=[("tortureJ1", 0.5)])
+                  for i in range(60)])
+    took = time.time() - t0
+    return "note %r; Refresh would ask: %s; 60 more weight edits took %.2fs" % (
+        read("refresh_note").get("note"), asked, took)
 
 
 # ------------------------------------------------------------------ running

@@ -8,29 +8,29 @@ TESTS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TESTS)
 p = _source.source("player")
 bar = p[p.index("    def _build_ui(self):"):p.index("    def _build_playback_toggles(self):")]
-order = [bar.index(x) for x in ('_menu_word(row, "bgcache"', '_menu_word(row, "View"', '_menu_word(row, "Help"',
-                                'self.cam_button = _tool', 'self.b_draw = _tool', 'self.b_refresh = _tool',
+order = [bar.index(x) for x in ('_menu_word(row, "bgcache"',
+                                'self.cam_button = _tool', 'self.b_refresh = _tool',
                                 'self.b_pause = _tool')]
 assert order == sorted(order), order
-print("ok: toolbar order: bgcache, View, Help menus, then camera, Draw, Refresh, Reload scene, Re-render all, Pause")
-for gone in ('menu_button("Cache"', '"Scene"', 'MenuButtonPopup', 'QLabel("Camera")', '_tool("Scrub"',
+print("ok: toolbar order: the bgcache menu (b30: one menu), then camera, Refresh, Pause (b33: Draw is on the playback bar)")
+assert '_menu_word(row, "View"' not in bar and '_menu_word(row, "Help"' not in bar
+for gone in ('menu_button("Cache"', 'menu_button("Scene"', 'MenuButtonPopup', 'QLabel("Camera")', '_tool("Scrub"',
              '_tool("Stop"', '_tool("Gate"', '_tool("Drawings"'):
     assert gone not in bar, gone
 print("ok: no Cache/Scene menu, no split button (Sound is a plain on/off), no extra Camera label")
-menus = {"bgcache": ("Push selected", "Restart bgcache", "Stop bgcache"),
-         "View": ("Film gate", "Show drawings", "Keep on top", "Sound while scrubbing", "Sync test", "Reset sound offset"),
-         "Help": ("Self-test", "Check for updates", "About bgcache")}
-for name, items in menus.items():
-    chunk = bar[bar.index('_menu_word(row, "%s"' % name):]
-    nxt = re.search(r'_menu_word\(row, "(?!%s)' % name, chunk[10:])
-    chunk = chunk[:nxt.start() + 10] if nxt else chunk
-    for item in items:
-        assert item in chunk, (name, item)
+menu = bar[bar.index('_menu_word(row, "bgcache"'):bar.index("    def _build_view_buttons")]
+items = ('"View")', '"Film gate"', '"Keep on top (T)"', '"Clear focus range', '"Sound")',
+         '"Sound while scrubbing"', '"Sync test"', '"Reset sound offset"', '"Scene")', '"Reload scene"', '"Help")',
+         '"Self-test"', '"Report a problem..."', '"Re-render all"', '"Check for updates"', '"Restart bgcache"',
+         '"Stop bgcache"', '"About bgcache')
+where = [menu.index(item) for item in items]
+assert where == sorted(where), items
 assert "Sync test..." not in bar and "Sync test…" not in bar
-print("ok: bgcache: Push selected, Restart, Stop | View: Film gate, Show drawings, Keep on top, Sound section | "
-      "Help: Self-test, Check for updates, About")
+print("ok: one bgcache menu: VIEW (Film gate, Keep on top, Clear focus range) | SOUND | SCENE | "
+      "HELP (Self-test, Report, Re-render all, Check for updates) | Restart, Stop | About")
 tr = p[p.index("    def _build_transport(self):"):p.index("    # ---------------------------------------------------------------- updates")]
 assert "for b in (self.b_loop, self.b_sound, self.b_sync, self.b_match):" in tr
+assert '"Show drawings"' not in menu and tr.index("self._build_draw_button(row)") < tr.index("self._build_picture_size(row)")
 print("ok: Loop, Sound and Sync sit with the playback buttons at the bottom")
 assert "QToolButton:checked { background: #3d6a8f; border-color: #8fc0e8;" in p
 print("ok: lit buttons have a bright outline as well as the colour")

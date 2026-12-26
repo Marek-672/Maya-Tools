@@ -9,7 +9,7 @@ import time
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
-from bgcache import common, scene
+from bgcache import common, scene, __version__
 
 
 class SyncMixin(object):
@@ -116,6 +116,7 @@ class SyncMixin(object):
         if not self.running:
             return
         self._poll_player_cmd()
+        self._check_installed_version()     # b30: about once a minute
         self._follow_player_focus()
         self._send_moved_cameras()
         self._send_shown_hidden()           # b20: assets you showed or hid
@@ -141,6 +142,29 @@ class SyncMixin(object):
         if int(round(cmds.currentTime(query=True))) != frame:
             self._from_player = frame
             cmds.currentTime(frame)
+
+    INSTALLED_CHECK_S = 60
+
+    def _check_installed_version(self):
+        """b30: has a newer bgcache been installed over this one (by another
+        Maya, the paste or a terminal) since this Maya loaded it? Then tell
+        the player, which offers Restart bgcache."""
+        now = time.time()
+        if now - getattr(self, "_installed_checked", 0.0) < self.INSTALLED_CHECK_S:
+            return
+        self._installed_checked = now
+        from bgcache import update
+        package_dir = os.path.dirname(os.path.abspath(common.__file__))
+        on_disk, running = update._version_of(package_dir), __version__
+        if on_disk in ("unknown", running) or update.version_key(on_disk) <= update.version_key(running):
+            return
+        if getattr(self, "_installed_told", None) != on_disk:
+            self._installed_told = on_disk
+            self.trace("installed-newer", on_disk)
+            common.write_json_atomic(common.paths(self.session)["installed"],
+                                     {"version": on_disk, "running": running, "ts": now})
+            print("bgcache: %s was installed while this Maya runs %s: the player offers Restart bgcache"
+                  % (on_disk, running))
 
     def _poll_player_cmd(self):
         st = common.read_json(common.paths(self.session)["player_cmd"])
@@ -181,6 +205,8 @@ class SyncMixin(object):
                 self.reload_scene()
             elif cmd == "rerender":
                 self.rerender_all()
+            elif cmd == "picture_size":
+                self.set_picture_size(st.get("size"))
             elif cmd == "selftest":
                 from bgcache import selftest
                 selftest.run()
@@ -194,6 +220,14 @@ class SyncMixin(object):
                 from bgcache import update
                 path = st.get("path")
                 cmds.evalDeferred(lambda: update.update_and_restart(path))
+            elif cmd == "reload_code":           # b30: a newer bgcache was installed meanwhile
+                from bgcache import update
+                cmds.evalDeferred(update.reload_and_restart)
+            elif cmd:
+                # b30: never dropped silently (a newer player asking an older Maya)
+                om.MGlobal.displayWarning("bgcache: the player asked for '%s', which this bgcache (%s) doesn't know. "
+                                          "Close and reopen Maya to load the bgcache that's installed."
+                                          % (cmd, __version__))
         except Exception as error:
             om.MGlobal.displayWarning("bgcache: %s: %s" % (cmd, error))
 
@@ -305,6 +339,30 @@ class SyncMixin(object):
             "ranges": [[self.cfg["start"], self.cfg["end"]]]})
         self.flush()
         print("bgcache: pushed %d static values" % len(values))
+
+    def set_picture_size(self, name):
+        """b30: the player's picture size pull-down. The background Maya
+        renders at the new size from now on and redoes the whole shot; the
+        player keeps showing the old frames until the new ones arrive."""
+        if not self.running or not name:
+            return
+        width, height = common.picture_size(name)
+        if (int(self.cfg.get("width") or 0), int(self.cfg.get("height") or 0)) == (width, height):
+            return
+        self.trace("picture-size %s (%dx%d)" % (name, width, height))
+        self.cfg["width"], self.cfg["height"] = width, height
+        common.write_json_atomic(common.paths(self.session)["config"], self.cfg)   # Restart / Reload keep it
+        common.post_message(self.session, {
+            "op": "size", "width": width, "height": height,
+            "ranges": [[self.cfg["start"], self.cfg["end"]]], "focus": self._live_frame_or_start()})
+        print("bgcache: picture size %s (%dx%d): re-rendering the shot" % (name, width, height))
+
+    def _live_frame_or_start(self):
+        try:
+            return int(cmds.currentTime(query=True))
+        except Exception as error:
+            scene._ignored(error)
+            return self.cfg.get("start")
 
     def rerender_all(self):
         self.trace("rerender-all")

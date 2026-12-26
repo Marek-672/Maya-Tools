@@ -1,7 +1,12 @@
 """Drawings over the player: layers of strokes per shot, camera and person.
 
-Storage (one file per person and camera, plain JSON):
-    <drawings folder>/<user>/drawings/<camera>/layers.json
+Storage (one file per person and shot, plain JSON; b35):
+    <drawings folder>/<user>/drawings/shot/layers.json
+Before b35 drawings were kept per camera (<user>/drawings/<camera>/layers.json).
+Marek, 2026-12-16: notes are drawn over movies far more than over the live
+cache, so they belong to the shot, not to a Maya camera. Old camera files are
+never changed: until someone saves on b35, their old cameras are shown merged
+(person_file), and your own first save writes them all into the shot file.
 The drawings folder (profile.drawings_root): in a studio shot, the shot's
 shared folder from the pipeline profile; otherwise
 <Maya project>/bgcache/<scene name>, or <scene folder>/bgcache/<scene name>
@@ -9,13 +14,16 @@ for a scene outside the project. The scene name leaves out its version
 number, so every version of a scene shares its drawings.
 
     {"version": 2, "rev": 12, "frame_size": [960, 540], "active": "l1",
+     "over": "P v008",            # b35: what the last strokes were drawn over
      "layers": [{"id": "l1", "name": "Layer 1", "visible": true, "locked": false,
                  "opacity": 1.0,
                  "frames": {"1142": [{"c": "#e8c547", "w": 6.0,
                                       "p": [[x, y, pressure], ...]}]}}]}
 
-Points and widths are in pixels of the cached frame (frame_size), so lines
-keep their place and thickness on the character at any player size. Layers
+Points and widths are in the drawings' own space, frame_size, which is
+always 960x540 (common.DRAW_SPACE, the old cache size) whatever the picture
+size the cache is made at (0.9.0b30: 540p / 720p / 1080p), so lines keep
+their place and thickness on the character at any player or picture size. Layers
 are listed top first. A frame with no drawing shows the last drawn frame
 before it when Hold is on (like a held key).
 
@@ -71,8 +79,99 @@ def camera_folder(label):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", (label or "camera").split("|")[-1]).strip("_") or "camera"
 
 
-def layers_path(root, user, camera):
+SHOT = "shot"               # b35: the folder of a person's drawings for the whole shot
+
+
+def layers_path(root, user, camera=SHOT):
     return os.path.join(root, user, "drawings", camera_folder(camera), "layers.json")
+
+
+def old_camera_files(root, user):
+    """A person's drawings from before b35, one file per camera:
+    [(camera folder, path)], sorted by camera."""
+    folder = os.path.join(root, user, "drawings")
+    out = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for name in names:
+        path = os.path.join(folder, name, "layers.json")
+        if name != SHOT and os.path.isfile(path):
+            out.append((name, path))
+    return out
+
+
+def merged_data(files):
+    """One drawings file's data from several old camera files: every layer
+    with drawings, named after its camera when there's more than one
+    (Layer 1 (noise_camera)); None when none of them has any."""
+    layers, newest, rev, active = [], 0.0, 0, None
+    readable = []
+    for cam, path in files:
+        try:
+            with open(path) as handle:
+                data = json.load(handle)
+        except (IOError, OSError, ValueError):
+            continue
+        keep = [l for l in data.get("layers") or [] if isinstance(l, dict) and l.get("frames")]
+        if keep:
+            readable.append((cam, data, keep))
+    for n, (cam, data, keep) in enumerate(readable):
+        for layer in keep:
+            layer = dict(layer)
+            layer["id"] = "c%d_%s" % (n + 1, layer.get("id") or "l")
+            if len(readable) > 1:
+                layer["name"] = "%s (%s)" % (layer.get("name") or "Layer", cam)
+            layers.append(layer)
+        newest = max(newest, float(data.get("saved") or 0))
+        rev = max(rev, int(data.get("rev") or 0))
+        active = active or (layers[0]["id"] if layers else None)
+    if not layers:
+        return None
+    return {"version": VERSION, "rev": rev, "frame_size": list(common.DRAW_SPACE), "active": active,
+            "saved": newest, "over": "", "merged_from": [c for c, _d, _k in readable], "layers": layers}
+
+
+def merged_cache_path(root, user):
+    key = hashlib.sha1(("%s|%s" % (os.path.abspath(root), user)).encode("utf-8")).hexdigest()[:16]
+    return os.path.join(os.path.expanduser("~"), ".bgcache", "merged", "%s_%s.json" % (user, key))
+
+
+def person_file(root, user):
+    """The file to read for a person's drawings on a shot (b35): their shot
+    file, or, until they save on b35, their old camera files merged into one
+    private copy in ~/.bgcache/merged (made again when one of them changes).
+    None when they have no drawings here."""
+    shot = layers_path(root, user)
+    if os.path.isfile(shot):
+        return shot
+    files = old_camera_files(root, user)
+    if not files:
+        return None
+    try:
+        stamp = [[cam, os.path.getmtime(path)] for cam, path in files]
+    except OSError:
+        return None
+    cache = merged_cache_path(root, user)
+    try:
+        with open(cache) as handle:
+            if json.load(handle).get("stamp") == stamp:
+                return cache
+    except (IOError, OSError, ValueError):
+        pass
+    data = merged_data(files)
+    if data is None:
+        return None
+    data["stamp"] = stamp
+    try:
+        folder = os.path.dirname(cache)
+        if not os.path.isdir(folder):
+            os.makedirs(folder)
+        common.write_json_atomic(cache, data)
+    except (IOError, OSError):
+        return None
+    return cache
 
 
 def new_layer(name, lid):
@@ -245,6 +344,8 @@ class Drawings(object):
         self.error = ""
         self.blocked = ""          # why the last undo/redo didn't happen (a locked layer)
         self.dirty = False         # changed since the last Save (only you see the changes)
+        self.over = ""             # b35: what the newest strokes were drawn over ("P v008", "live")
+        self.saved = 0.0
         self.load()
         if not self.layers and not read_only:
             self.layers = [new_layer("Layer 1", "l1")]
@@ -262,6 +363,8 @@ class Drawings(object):
         if not data:
             return False
         self.rev = int(data.get("rev") or 0)
+        self.over = data.get("over") or ""
+        self.saved = float(data.get("saved") or 0) or self.mtime
         return self._apply(data)
 
     def _apply(self, data):
@@ -306,9 +409,10 @@ class Drawings(object):
             self._keep_version()
             on_disk = file_rev(self.path)
             self.rev = max(self.rev, on_disk[0] if on_disk else 0) + 1
+            self.saved = time.time()
             data = {"version": VERSION, "rev": self.rev, "frame_size": self.frame_size,
-                    "active": self.active, "owner": self.owner, "saved": time.time(),
-                    "layers": self.layers}
+                    "active": self.active, "owner": self.owner, "saved": self.saved,
+                    "over": self.over or "", "layers": self.layers}
             common.write_json_atomic(self.path, data)
             match_parent_mode(self.path)
             self.mtime = os.path.getmtime(self.path)
@@ -348,25 +452,8 @@ class Drawings(object):
             self.error = "history not kept: %s" % error
 
     def versions(self):
-        """Your saves, newest first: dicts with path, saved (time), frames
-        (first, last drawn) and current (the file others see)."""
-        out = []
-        paths = [self.path]
-        folder = self.history_dir()
-        if os.path.isdir(folder):
-            paths += sorted((os.path.join(folder, f) for f in os.listdir(folder)
-                             if f.startswith("layers_") and f.endswith(".json")), reverse=True)
-        for i, path in enumerate(paths):
-            try:
-                with open(path) as handle:
-                    data = json.load(handle)
-            except (IOError, OSError, ValueError):
-                continue                  # unreadable or not saved yet: not listed
-            keys = sorted(int(k) for layer in data.get("layers") or [] for k in (layer.get("frames") or {})
-                          if (layer.get("frames") or {}).get(k))
-            out.append({"path": path, "saved": data.get("saved") or os.path.getmtime(path),
-                        "frames": (keys[0], keys[-1]) if keys else None, "current": i == 0})
-        return out
+        """Your saves, newest first (see versions_of)."""
+        return versions_of(self.path)
 
     def restore(self, path):
         """Bring back an earlier save: it becomes your drawings and is saved
@@ -677,7 +764,53 @@ class Drawings(object):
         return out
 
 
-def find_people(root, me, camera, include_me=False):
+def versions_of(path):
+    """The saves of a drawings file, newest first: dicts with path, number
+    (b35: the save's version number, v7), saved (time), over (what it was
+    drawn over), frames (first, last drawn) and current (the file others
+    see). Anyone's: their history/ sits next to their file and is as
+    readable as it is. At most VERSIONS_KEPT + 1."""
+    out = []
+    paths = [path]
+    folder = os.path.join(os.path.dirname(path), "history")
+    if os.path.isdir(folder):
+        try:
+            paths += sorted((os.path.join(folder, f) for f in os.listdir(folder)
+                             if f.startswith("layers_") and f.endswith(".json")), reverse=True)
+        except OSError:
+            pass
+    for i, one in enumerate(paths):
+        try:
+            with open(one) as handle:
+                data = json.load(handle)
+            saved = data.get("saved") or os.path.getmtime(one)
+        except (IOError, OSError, ValueError):
+            continue                  # unreadable or not saved yet: not listed
+        keys = sorted(int(k) for layer in data.get("layers") or [] for k in (layer.get("frames") or {})
+                      if (layer.get("frames") or {}).get(k))
+        out.append({"path": one, "number": int(data.get("rev") or 0), "saved": saved,
+                    "over": data.get("over") or "", "frames": (keys[0], keys[-1]) if keys else None,
+                    "current": i == 0})
+    return out
+
+
+def version_text(v, now=None):
+    """One line of the version dropdown: v7 · Tue 10:42 · over P v008."""
+    now = now or time.time()
+    t = time.localtime(v["saved"])
+    if t[:3] == time.localtime(now)[:3]:
+        when = time.strftime("today %H:%M", t)
+    elif now - v["saved"] < 6 * 86400:
+        when = time.strftime("%a %H:%M", t)
+    else:
+        when = time.strftime("%b %d", t).replace(" 0", " ")
+    parts = ["v%d" % v["number"], when]
+    if v.get("over"):
+        parts.append("over %s" % v["over"])
+    return " \u00b7 ".join(parts)
+
+
+def find_people(root, me, camera=SHOT, include_me=False):
     """People with drawings for this camera (others; you too with
     include_me): [{"user", "path", "layers", "mtime", "rev"}], newest first."""
     out = []
@@ -688,7 +821,9 @@ def find_people(root, me, camera, include_me=False):
     for name in names:
         if name == me and not include_me:
             continue
-        path = layers_path(root, name, camera)
+        path = person_file(root, name) if camera_folder(camera) == SHOT else layers_path(root, name, camera)
+        if not path:
+            continue
         try:
             mtime = os.path.getmtime(path)
             with open(path) as handle:
@@ -701,6 +836,54 @@ def find_people(root, me, camera, include_me=False):
                         "rev": int(data.get("rev") or 0)})
     out.sort(key=lambda p: -p["mtime"])
     return out
+
+
+# --------------------------------------------------------------------------
+# b33: the red count on Draw (new drawings by other people on your shot)
+# --------------------------------------------------------------------------
+def frame_digests(path):
+    """{frame: short digest of what's drawn on it, every layer} of a saved
+    drawings file; {} when it can't be read. Layer names, visibility and
+    opacity don't count: only strokes."""
+    try:
+        with open(path) as handle:
+            data = json.load(handle)
+    except (IOError, OSError, ValueError):
+        return {}
+    per = {}
+    for layer in data.get("layers") or []:
+        if not isinstance(layer, dict):
+            continue
+        for key, strokes in (layer.get("frames") or {}).items():
+            if strokes:
+                per.setdefault(str(key), []).append([layer.get("id"), strokes])
+    return dict((key, hashlib.sha1(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()[:12])
+                for key, value in per.items())
+
+
+def new_drawings(seen, now):
+    """Frames (ints, in order) drawn on in now that weren't drawn like this
+    in seen: new or changed. A frame wiped clean doesn't count."""
+    out = []
+    for key, digest in now.items():
+        if seen.get(key) != digest:
+            try:
+                out.append(int(float(key)))
+            except ValueError:
+                continue
+    return sorted(set(out))
+
+
+def frames_text(frames, most=6):
+    """1012, 1018-1020, 1031 (runs joined; at most `most` pieces, then "...")."""
+    runs = []
+    for f in sorted(set(frames)):
+        if runs and f == runs[-1][1] + 1:
+            runs[-1][1] = f
+        else:
+            runs.append([f, f])
+    parts = ["%d" % a if a == b else "%d–%d" % (a, b) for a, b in runs]
+    return ", ".join(parts[:most]) + (", …" if len(parts) > most else "")
 
 
 def drawn_cameras(root):

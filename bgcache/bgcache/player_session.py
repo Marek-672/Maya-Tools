@@ -185,6 +185,8 @@ class SessionMixin(object):
         if not self.playing and (self._loading() or self._reload_asked or
                                  time.time() < self._flash_until + 0.1):
             self.canvas.update()
+        if self.load_info() is not None:
+            self._update_status()           # b33: the reload bar moves between status reads
 
     def _status_changed(self):
         try:
@@ -263,11 +265,14 @@ class SessionMixin(object):
         self._check_config()
         self._check_refresh_note()
         self._check_cache_lists()
+        self._check_installed()          # b30: a newer bgcache installed while this one runs
         st = common.read_json(self.p["status"])
         if st:
             self.state = st.get("state", "")
             self._track_reload(st)
+            self._track_loading(st)          # b33: the loading bar (Start box, Reload on the bar)
             self._show_paused(bool(st.get("paused")))
+            self._track_picture(st)          # b30: picture size and a switch's progress
             for cam, info in (st.get("cameras") or {}).items():
                 if cam not in self.checked:
                     continue
@@ -304,7 +309,12 @@ class SessionMixin(object):
 
     def _update_status(self):
         text = self._loading_text() if self._loading() else self.state
-        if self.state.startswith("error"):
+        reloading = self.reload_status_text()             # b33: "Reloading" with its bar beside it
+        self._show_reload_bar()
+        if reloading:
+            text = reloading
+            self.status_label.setStyleSheet("color: #f0a35c")
+        elif self.state.startswith("error"):
             self.status_label.setStyleSheet("color: #ff8a80")
         elif getattr(self, "paused", False) and not self._loading():
             self.status_label.setStyleSheet("color: #e8c070")

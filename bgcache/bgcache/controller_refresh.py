@@ -10,6 +10,13 @@ import maya.cmds as cmds
 from bgcache import common, refreshing, scene
 
 
+def _plane_changes(before, now):
+    """Names of image planes added, removed or changed between two lists (b33)."""
+    old = dict((p.get("name"), p) for p in before)
+    new = dict((p.get("name"), p) for p in now)
+    return set(n for n in set(old) | set(new) if old.get(n) != new.get(n))
+
+
 class RefreshMixin(object):
     # ---------------------------------------------------------------- refresh / reload
     def refresh_display(self):
@@ -22,6 +29,7 @@ class RefreshMixin(object):
         self.trace("refresh")
         if not self.running:
             return
+        self._send_layer_members()        # b31: display layers' members first, so their V settings land
         display = scene.viewport_display()
         old = self.cfg.get("display") or {}
         display_changed = sorted(f for f in display if f != "pluginObjects"
@@ -52,7 +60,8 @@ class RefreshMixin(object):
         moved = [v for v in self.free_plane_values() if sent.get(v[0]) != v[1]]         # b17: free image planes
         values += unkeyed + moved
         image_planes = scene.image_planes()
-        planes_changed = image_planes != sent.get("_image_planes")
+        before_planes = sent.get("_image_planes")
+        planes_changed = image_planes != (before_planes or [])
         gpu_on, gpu_reason = scene.gpu_choice()          # GPU Override switched since Start
         gpu_changed = gpu_on != self.cfg.get("background_gpu")
         self.cfg["background_gpu"], self.cfg["gpu_reason"] = gpu_on, gpu_reason
@@ -60,7 +69,8 @@ class RefreshMixin(object):
             sent[plug] = value
         sent["_image_planes"] = image_planes
         self._refresh_sent = sent
-        planes = (len(image_planes) if planes_changed else 0) + len(set(v[0].rsplit("|", 1)[0] for v in moved))
+        # b33: a deleted plane counts too (deleting the last one left 0 and sent nothing)
+        planes = (max(1, len(_plane_changes(before_planes or [], image_planes))) if planes_changed else 0) + len(set(v[0].rsplit("|", 1)[0] for v in moved))
         said = refreshing.summary(display_changed, len(layers), changed, len(unkeyed), controls, planes, gpu_changed)
         if said:
             msg = {"op": "statics", "values": values,
@@ -107,7 +117,8 @@ class RefreshMixin(object):
             self.pending = set()
             shot = scene.shot_range(self.cfg.get("original_scene"))      # b8: the whole shot
             first, last = shot["start"], shot["end"]
-            self.cfg.update({"cut": shot["cut"], "range_from": shot["from"], "maya_range": shot["maya"]})
+            self.cfg.update({"cut": shot["cut"], "range_from": shot["from"], "maya_range": shot["maya"],
+                             "cut_file": shot.get("file") or "", "studio_cut": shot.get("studio")})
             display = scene.viewport_display()           # b17: read again, never reused
             if display:
                 self.cfg["display"], self.cfg["display_from"] = display, scene.DISPLAY_SOURCE

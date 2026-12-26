@@ -39,7 +39,7 @@ studio = json.load(open(os.path.join(REPO, "studio_private", "profile.json"))) \
 assert studio["reports_url"] == ""
 c = open(os.path.join(REPO, "bgcache", "controller.py")).read()
 assert '"reports_url": profile.get("reports_url") or ""' in c
-assert 'help_menu.addAction("Report a problem...", self.report_problem)' in p
+assert 'app_menu.addAction("Report a problem...", self.report_problem)' in p
 assert "if can_send:" in p and 'QPushButton("Save report...")' in p
 print("ok: Help > Report a problem; Send goes to the author's Drive by default; studio builds Save only")
 

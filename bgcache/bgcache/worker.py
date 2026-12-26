@@ -256,10 +256,14 @@ class Worker(AssetsWorkerMixin):
         if refs:
             log("slowest references: %s" % ", ".join("%s %.0fs" % (n, d) for n, d in refs))
 
-    def _open(self, path):
-        """Open a scene and set this session up to render it."""
+    def _open(self, path, state="opening scene"):
+        """Open a scene and set this session up to render it. b33: each
+        reference loaded is written to the status ("steps": [done, total]),
+        for the player's loading bar; total is the count from the last open
+        (0 the first time: the player remembers it from the last start)."""
         log("opening %s" % path)
         self.ref_times, starts, ids = {}, {}, []
+        self.load_steps = [0, int(getattr(self, "ref_count", 0) or 0)]
 
         def before(fobj, *args):
             starts[fobj.resolvedFullName()] = time.time()
@@ -268,6 +272,11 @@ class Worker(AssetsWorkerMixin):
             name = fobj.resolvedFullName()
             if name in starts:
                 self.ref_times[os.path.basename(name)] = time.time() - starts.pop(name)
+            self.load_steps[0] += 1
+            try:
+                self.write_status(state)
+            except Exception as error:  # the bar is only a guide: never stop the open for it
+                _ignored(error)
         try:
             ids = [om.MSceneMessage.addReferenceCallback(om.MSceneMessage.kBeforeLoadReference, before),
                    om.MSceneMessage.addReferenceCallback(om.MSceneMessage.kAfterLoadReference, after)]
@@ -285,6 +294,7 @@ class Worker(AssetsWorkerMixin):
                     _ignored(error)
         if getattr(self, "timing", None) is not None:
             self.timing["scene open"] = time.time() - t
+        self.ref_count, self.load_steps = self.load_steps[0], None
         t = time.time()
         cmds.undoInfo(state=False)
         # Image planes, the player's reference plane included, are kept: the
@@ -321,7 +331,7 @@ class Worker(AssetsWorkerMixin):
             if key in msg:
                 self.cfg[key] = msg[key]
         self.first, self.last = int(self.cfg["start"]), int(self.cfg["end"])
-        self._open(self.cfg["scene"])
+        self._open(self.cfg["scene"], "reloading scene")
         if self.render_hidden:
             try:
                 cmds.window("bgcacheRenderWin", edit=True, iconify=True)
@@ -367,6 +377,7 @@ class Worker(AssetsWorkerMixin):
         except Exception as error:
             _ignored(error)
         if kept:
+            self._size_render_window()          # b30: the picture size may have changed
             log("render view kept (%s)" % self.panel)
         else:
             if cmds.window("bgcacheRenderWin", exists=True):
@@ -981,6 +992,8 @@ class Worker(AssetsWorkerMixin):
                                             shown=msg.get("shown") or [], removed=msg.get("removed") or [])
             self.apply_assets()
         elif op == "statics":
+            if msg.get("image_planes") is not None:     # first (b33): a new free plane then gets its place
+                self.sync_image_planes(msg["image_planes"])
             for plug, value in msg.get("values") or []:
                 if self.note_visibility(plug, value):       # b20: not what the cache hides
                     self._set(plug, value)
@@ -991,10 +1004,12 @@ class Worker(AssetsWorkerMixin):
                 self._reload_textures()
                 log("viewport settings refreshed (%s)" % self._display_text())
                 self._log_planes()
-            if msg.get("image_planes") is not None:
-                self.sync_image_planes(msg["image_planes"])
             if "gpu" in msg:
                 self._set_gpu(bool(msg["gpu"]), msg.get("gpu_reason") or "")
+        elif op == "layer_members":          # b31: who's in each display layer
+            self.set_layer_members(msg.get("layers") or {}, msg.get("values") or [])
+        elif op == "size":                   # b30: the player's picture size
+            self.set_picture_size(int(msg["width"]), int(msg["height"]))
         elif op == "anim_layers":            # b25: mute / solo / weight / mode, as in your Maya
             self.set_anim_layers(msg.get("layers") or {})
         elif op == "image_planes":
@@ -1008,6 +1023,23 @@ class Worker(AssetsWorkerMixin):
         elif op == "delete_curves":          # many at once (reference unloaded, etc.)
             for item in msg.get("curves") or []:
                 self.delete_curve(item)
+
+    def set_picture_size(self, width, height):
+        """b30: render at a new size from now on (the message also marks the
+        whole shot to redo). The render view's window follows, so the
+        viewport draws at the size it's captured at."""
+        old = (self.cfg.get("width"), self.cfg.get("height"))
+        self.cfg["width"], self.cfg["height"] = width, height
+        self._size_render_window()
+        self.timings = {}                   # the time per frame changes with the size
+        log("picture size %dx%d (was %sx%s): re-rendering the shot" % (width, height, old[0], old[1]))
+
+    def _size_render_window(self):
+        try:
+            if cmds.window("bgcacheRenderWin", exists=True):
+                cmds.window("bgcacheRenderWin", edit=True, widthHeight=(self.cfg["width"], self.cfg["height"]))
+        except Exception as error:
+            _ignored(error)
 
     def set_anim_layers(self, layers):
         for layer, vals in sorted(layers.items()):
@@ -1121,7 +1153,7 @@ class Worker(AssetsWorkerMixin):
         for shape in cmds.ls(type="imagePlane", long=True) or []:
             tr = (cmds.listRelatives(shape, parent=True, fullPath=True) or [shape])[0]
             name = tr.split("|")[-1]
-            if name in wanted or not [c for c in (cmds.imagePlane(shape, query=True, camera=True) or []) if c]:
+            if name in wanted:
                 continue
             try:
                 if cmds.referenceQuery(tr, isNodeReferenced=True):
@@ -1151,6 +1183,14 @@ class Worker(AssetsWorkerMixin):
         made = 0
         if shapes:
             shape = shapes[0]
+        elif p.get("free"):                    # b33: a free plane (a card) made after Start
+            new = cmds.imagePlane(fileName=(p.get("attrs") or {}).get("imageName") or "")
+            tr = cmds.rename(new[0], name)
+            if p.get("parent") and cmds.objExists(p["parent"]):
+                tr = cmds.parent(tr, p["parent"])[0]
+            shape = cmds.listRelatives(tr, shapes=True, type="imagePlane", fullPath=True)[0]
+            made = 1
+            log("image plane %s added (free%s)" % (name, ", under " + p["parent"] if p.get("parent") else ""))
         else:
             if not cmds.objExists(p.get("camera") or ""):
                 log("image plane %s: camera %s isn't in the background scene" % (name, p.get("camera")))
@@ -1528,7 +1568,10 @@ class Worker(AssetsWorkerMixin):
             "warning": self.warning,
             "gpu": self.gpu_on,
             "pid": os.getpid(),             # the player's Stop can end this Maya if yours is frozen
+            "picture": [self.cfg.get("width"), self.cfg.get("height")],    # b30: the size it renders at
         }
+        if getattr(self, "load_steps", None):
+            status["steps"] = list(self.load_steps)     # b33: references loaded so far (the loading bar)
         # The idle loop runs every 50 ms: only rewrite the file when something
         # changed (the player re-reads it when it changes), plus a heartbeat.
         key = repr(sorted(status.items(), key=lambda kv: kv[0]))

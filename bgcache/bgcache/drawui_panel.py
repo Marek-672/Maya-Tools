@@ -17,17 +17,41 @@ class DrawPanel(QtWidgets.QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(DRAW_STYLE)
         self.setFixedWidth(256)
-        lay = QtWidgets.QVBoxLayout(self)
+        # b37 (home check, 2026-12-26): the strip must never hold the window
+        # open. Its contents (~840 px with every section open) sit in a
+        # scroll area, so the window can be any height: the sections fold to
+        # fit (see _fit_height), and only if that still isn't enough does a
+        # scroll bar appear. Nothing is squeezed or hidden.
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroller = QtWidgets.QScrollArea()
+        scroller.setObjectName("drawScroll")
+        scroller.setWidgetResizable(True)
+        scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QtWidgets.QWidget()
+        inner.setObjectName("drawStripInner")
+        inner.setAttribute(Qt.WA_StyledBackground, True)
+        scroller.setWidget(inner)
+        outer.addWidget(scroller)
+        self.setMinimumHeight(self.MIN_H)
+        lay = QtWidgets.QVBoxLayout(inner)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
 
+        # b35 (Marek): people and layers sit right under the pen and colours,
+        # with room for at least three rows; the occasional options fold.
+        # In a short window Share folds first, then Show, then the section
+        # names and hint go: the layer list is never squeezed to nothing
+        # (at a studio a colleague couldn't find the drawings in a small player).
+        self.heads = []
         self._build_tool_and_size(lay)
         self._build_colours(lay)
-        self._build_show(lay)
         _line(lay)
         self._build_layers(lay)
+        self._build_undo(lay)
         _line(lay)
-        self._build_share(lay)
+        self.show_section = self._section(lay, "Show", self._build_show, "show")
+        self.share_section = self._section(lay, "Share", self._build_share, "share")
         self.hint = QtWidgets.QLabel("")
         self.hint.setObjectName("hint")
         self.hint.setWordWrap(True)
@@ -35,6 +59,69 @@ class DrawPanel(QtWidgets.QWidget):
         self._build_save(lay)
         self.setVisible(False)
         self.refresh()
+
+    # b35: folding sections. Open by your click; folded by themselves only
+    # when the window is too short to show them and the layer list too.
+    # (b37, measured in the real player: everything open is ~840 px tall)
+    FOLD_SHARE_BELOW, FOLD_SHOW_BELOW, TIGHT_BELOW = 900, 820, 560
+    LAYERS_MIN_H = 84                # three rows of people and layers, whatever the window
+    MIN_H = 320                      # the most the strip asks of the window's height (b37)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(256, self.MIN_H)
+
+    def _section(self, lay, title, build, key):
+        head = _button(title.upper(), checkable=True, object_name="sectionHead")
+        head.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        head.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        body = QtWidgets.QWidget()
+        inner = QtWidgets.QVBoxLayout(body)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(8)
+        build(inner)
+        lay.addWidget(head)
+        lay.addWidget(body)
+        folds = self.drawer.player.prefs.setdefault("draw_sections", {})
+        section = {"key": key, "head": head, "body": body, "wanted": bool(folds.get(key, key == "show"))}
+
+        def clicked(on):
+            section["wanted"] = bool(on)
+            section["forced"] = bool(on)        # opened by hand: stays open even when short
+            folds[key] = bool(on)
+            self.drawer.player._save_prefs()
+            self._fit_height()
+        head.clicked.connect(clicked)
+        self._apply_section(section, section["wanted"])
+        return section
+
+    @staticmethod
+    def _apply_section(section, open_):
+        open_ = bool(open_)
+        section["head"].setChecked(open_)
+        section["head"].setArrowType(Qt.DownArrow if open_ else Qt.RightArrow)
+        section["body"].setVisible(open_)
+
+    def _fit_height(self, height=None):
+        """Fold what doesn't fit (see above). Returns what's folded."""
+        h = int(height if height is not None else self.height())
+        folded = []
+        for section, below in ((self.share_section, self.FOLD_SHARE_BELOW), (self.show_section, self.FOLD_SHOW_BELOW)):
+            auto = h < below
+            if not auto:
+                section["forced"] = False
+            open_ = bool(section["wanted"] and (not auto or section.get("forced")))   # Qt takes a real bool only
+            self._apply_section(section, open_)
+            if section["wanted"] and not open_:
+                folded.append(section["key"])
+        tight = h < self.TIGHT_BELOW
+        for head in self.heads:
+            head.setVisible(not tight)
+        self.hint.setVisible(not tight)
+        return folded
+
+    def resizeEvent(self, event):
+        super(DrawPanel, self).resizeEvent(event)
+        self._fit_height(event.size().height())
 
     def _build_save(self, lay):
         """Save at the bottom (0.9.0b3): nothing is shared until you save."""
@@ -47,10 +134,7 @@ class DrawPanel(QtWidgets.QWidget):
                               object_name="save")
         self.b_save.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.b_save.clicked.connect(self.drawer.save_now)
-        self.b_history = _button("History", "Your earlier saves of this camera's drawings: restore one")
-        self.b_history.clicked.connect(self.show_history)
-        row.addWidget(self.b_save, 1)
-        row.addWidget(self.b_history)
+        row.addWidget(self.b_save, 1)          # b35: your earlier saves are in the v dropdown on your row
         lay.addLayout(row)
 
     def refresh_save(self):
@@ -58,7 +142,6 @@ class DrawPanel(QtWidgets.QWidget):
         dirty = bool(mine is not None and mine.dirty)
         self.unsaved_label.setVisible(dirty)
         self.b_save.setEnabled(dirty)
-        self.b_history.setEnabled(mine is not None and os.path.isfile(mine.path))
 
     def show_history(self):
         """Your earlier saves, newest first; Restore brings one back (and is
@@ -103,7 +186,8 @@ class DrawPanel(QtWidgets.QWidget):
 
     def _build_tool_and_size(self, lay):
         """Tool (Pen / Eraser) and Size."""
-        lay.addWidget(_head("Tool"))
+        self.heads.append(_head("Tool"))
+        lay.addWidget(self.heads[-1])
         row = QtWidgets.QHBoxLayout()
         self.b_pen = _button("Pen", checkable=True)
         self.b_eraser = _button("Eraser", checkable=True)
@@ -114,7 +198,8 @@ class DrawPanel(QtWidgets.QWidget):
         self.b_eraser.clicked.connect(lambda: self.set_tool("eraser"))
         lay.addLayout(row)
 
-        lay.addWidget(_head("Size"))
+        self.heads.append(_head("Size"))
+        lay.addWidget(self.heads[-1])
         row = QtWidgets.QHBoxLayout()
         self.dot = SizeDot(self.drawer)
         self.slider = QtWidgets.QSlider(Qt.Horizontal)
@@ -131,7 +216,8 @@ class DrawPanel(QtWidgets.QWidget):
 
     def _build_colours(self, lay):
         """Colour: the swatches and your custom colour."""
-        lay.addWidget(_head("Colour"))
+        self.heads.append(_head("Colour"))
+        lay.addWidget(self.heads[-1])
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(2)
         self.swatches = []
@@ -154,8 +240,7 @@ class DrawPanel(QtWidgets.QWidget):
         lay.addLayout(row)
 
     def _build_show(self, lay):
-        """Show (Hold, Onion skin), step through drawings, Paper, Undo/Redo/Clear."""
-        lay.addWidget(_head("Show"))
+        """Show (Hold, Onion skin), step through drawings, Paper (a folding section, b35)."""
         row = QtWidgets.QHBoxLayout()
         self.b_hold = _button("Hold", "Each drawing stays until the next drawn frame", checkable=True)
         self.b_onion = _button("Onion skin", "Faint drawings from the drawn frames before (red) and after (blue)",
@@ -208,6 +293,8 @@ class DrawPanel(QtWidgets.QWidget):
         self.paper_slider.valueChanged.connect(self.set_paper)
         lay.addLayout(row)
 
+    def _build_undo(self, lay):
+        """Undo / Redo / Clear: always showing (b35: out of the Show section)."""
         row = QtWidgets.QHBoxLayout()
         for text, tip, fn in (("Undo", "Undo (Ctrl+Z)", self.drawer.undo), ("Redo", "Redo (Ctrl+Shift+Z)", self.drawer.redo),
                               ("Clear", "Clear this frame's drawing on the active layer", self.drawer.clear)):
@@ -220,7 +307,11 @@ class DrawPanel(QtWidgets.QWidget):
     def _build_layers(self, lay):
         """Layers: the buttons and the scrolling layer list."""
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(_head("Layers"), 1)
+        # b35: the shot whose drawings these are (yours, or the continuity
+        # shot you stopped on); it changes when you stop, not while playing
+        self.shot_label = _head("Layers")
+        self.shot_label.setObjectName("shotHead")
+        row.addWidget(self.shot_label, 1)
         for kind, tip, fn in (("plus", "New layer", self.add_layer),
                               ("up", "Move layer up", lambda: self.move_layer(-1)),
                               ("down", "Move layer down", lambda: self.move_layer(1)),
@@ -241,16 +332,16 @@ class DrawPanel(QtWidgets.QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(rows_widget)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setMinimumHeight(self.LAYERS_MIN_H)
         lay.addWidget(scroll, 1)
 
     def _build_share(self, lay):
-        """Share: Send to Maya (b26: straight into Blue Pencil), Export and Import."""
-        lay.addWidget(_head("Share"))
+        """Share: Send to Maya (b26: straight into Blue Pencil), Export and Import (folds, b35)."""
         row = QtWidgets.QHBoxLayout()
-        self.b_send = _button("Send to Maya", "Put the visible layers straight into Blue Pencil in your Maya "
-                                              "(Maya 2025.2 or later; older ones open Blue Pencil's import)")
+        self.b_send = _button("Send to Maya's Blue Pencil", "Put the visible layers straight into Blue Pencil in "
+                                                            "your Maya, with nothing to pick")
         self.b_send.clicked.connect(self.send_to_maya)
-        row.addWidget(self.b_send, 1)
+        lay.addWidget(self.b_send)               # b29: its own row, so its name isn't cut short
         self.b_export = _button("Export...", "Save the visible layers as a Blue Pencil zip, to keep or pass on")
         self.b_import = _button("Import", "Other people's drawings or a Blue Pencil zip")
         self.b_import.setPopupMode(QtWidgets.QToolButton.InstantPopup)
@@ -258,8 +349,8 @@ class DrawPanel(QtWidgets.QWidget):
         self.import_menu.aboutToShow.connect(self.fill_import_menu)
         self.b_import.setMenu(self.import_menu)
         self.b_export.clicked.connect(self.export)
-        row.addWidget(self.b_export)
-        row.addWidget(self.b_import)
+        row.addWidget(self.b_export, 1)
+        row.addWidget(self.b_import, 1)
         lay.addLayout(row)
 
     # ------------------------------------------------------------ settings
@@ -366,41 +457,22 @@ class DrawPanel(QtWidgets.QWidget):
 
     # ------------------------------------------------------------ import / export
     def fill_import_menu(self):
+        """b35: other people come in by themselves (and through the red
+        count); Import lists them on this shot (tick to list someone you
+        removed again) and takes Blue Pencil zips. No cameras any more:
+        drawings belong to the shot."""
         menu = self.import_menu
         menu.clear()
         d = self.drawer
         cam = d.cam()
-        other_shot = cam.split("@", 1)[1] if cam and "@" in cam else None
-        head = menu.addAction("On %s · %s" % (other_shot or d.player.live_shot or "this shot",
-                                              d._folder_of(cam) if cam else "-"))
+        head = menu.addAction("People with drawings on %s" % (d.shot_of(cam) or "this shot"))
         head.setEnabled(False)
         people = d.find_people()
         if not people:
-            none = menu.addAction("   no one else has drawings for this camera")
+            none = menu.addAction("   no one else has drawings on this shot")
             none.setEnabled(False)
         for person in people:
             self._person_action(menu, person, cam)
-        # the other cameras: people (and you) with drawings there (your own shot)
-        for other in ([] if other_shot else sorted(drawing.drawn_cameras(d.root) - {cam})):
-            found = d.find_people(other, include_me=True)
-            if not found:
-                continue
-            menu.addSeparator()
-            full = self._camera_named(other)
-            state = self._camera_state(full)
-            title = menu.addAction("On %s%s" % (other, ("    · " + state) if state else ""))
-            title.setEnabled(False)
-            if full and not state:
-                menu.addAction("   Cache %s" % other, lambda _checked=False, f=full: self.cache_camera(f))
-            elif not full:
-                note = menu.addAction("   (not a camera in your scene)")
-                note.setEnabled(False)
-            for person in found:
-                if person["user"] == d.user:
-                    you = menu.addAction("   you      %d layer%s" % (person["layers"], "" if person["layers"] == 1 else "s"))
-                    you.setEnabled(False)
-                else:
-                    self._person_action(menu, person, other)
         menu.addSeparator()
         menu.addAction("Blue Pencil zip...", self.import_blue)
 
@@ -541,6 +613,12 @@ class DrawPanel(QtWidgets.QWidget):
             self.keymap.label("scrub"), self.keymap.label("prev_frame"), self.keymap.label("next_frame"),
             prev_key, next_key))
         self.refresh_save()
+        cam = d.cam()
+        if cam:
+            shot = d.shot_of(cam)
+            self.shot_label.setText((shot + (" (YOURS)" if "@" not in cam else "")) if shot else "LAYERS")
+            self.shot_label.setToolTip("People and layers on %s%s" % (shot or "this shot",
+                                                                      ", your shot" if "@" not in cam else ""))
         if not rows:
             return
         for _ in range(int(self.rows_box.count())):

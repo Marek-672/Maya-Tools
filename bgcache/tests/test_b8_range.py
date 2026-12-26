@@ -20,14 +20,24 @@ scene.cmds = cmds
 studio = {"start": "STUDIO_CUT_START", "end": "STUDIO_CUT_END", "shot": "SHOT"}
 env = {"STUDIO_CUT_START": "1001", "STUDIO_CUT_END": "1093", "SHOT": "m0850_0630"}
 r = scene.shot_range("/projects/BIRDS/m0850_0630/maya/scenes/anim_v012.mb", studio, env)
-assert r == {"start": 1001, "end": 1093, "cut": [1001, 1093], "from": "studio", "maya": [1041, 1072]}, r
-print("ok: the studio's cut (STUDIO_CUT_START/END) is the shot; your playback range 1041-1072 is kept as the focus")
-r = scene.shot_range("/projects/BIRDS/m0850_0640/maya/scenes/anim_v003.mb", studio, env)
-assert r["from"] == "outer range" and r["cut"] == [1001, 1093]
-print("ok: a scene of another shot than the one Maya was launched for: Maya's outer range, not the launcher's numbers")
-rng.update(ast=995, aet=1101, min=995, max=1101)
+assert r == {"start": 1001, "end": 1093, "cut": [1001, 1093], "from": "outer range", "maya": [1041, 1072]}, r
+print("ok: b36: the scene's outer range is the shot when there's no published cut; your playback range 1041-1072 "
+      "is kept as the focus")
+rng.update(ast=1001, aet=1060, max=1055)
 r = scene.shot_range("/projects/BIRDS/m0850_0630/maya/scenes/anim_v012.mb", studio, env)
-assert (r["start"], r["end"], r["cut"]) == (995, 1101, [1001, 1093]), r
+assert r["from"] == "outer range" and r["cut"] == [1001, 1060] and r["studio"] == [1001, 1093], r
+print("ok: b36: when the launcher's cut (1001-1093) disagrees with the scene (1001-1060), the scene wins and the "
+      "launcher's numbers are kept to be shown")
+rng.update(ast=1050, aet=1060, max=1072)                 # your playback range sits outside the outer range
+r = scene.shot_range("/projects/BIRDS/m0850_0630/maya/scenes/anim_v012.mb", studio, env)
+assert r["from"] == "studio" and r["cut"] == [1001, 1093], r
+r = scene.shot_range("/projects/BIRDS/m0850_0640/maya/scenes/anim_v003.mb", studio, env)
+assert r["from"] == "playback range" and r["cut"] == [1041, 1072], r
+print("ok: an outer range that doesn't hold your playback range: the launcher's cut (for its own shot only), "
+      "else your playback range")
+rng.update(ast=1001, aet=1093, min=995, max=1101)
+r = scene.shot_range("/projects/BIRDS/m0850_0630/maya/scenes/anim_v012.mb", studio, env)
+assert (r["start"], r["end"], r["cut"]) == (995, 1101, [1001, 1093]) and r["from"] == "studio", r
 print("ok: frames animated past the cut (995-1101) are laid out; the cut stays 1001-1093")
 rng.update(ast=1001, aet=1093, min=1041, max=1072)
 r = scene.shot_range("/somewhere/test.ma", {}, {})

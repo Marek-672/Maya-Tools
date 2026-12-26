@@ -6,8 +6,11 @@ viewport viewport_display() last read). Used by the Controller.
 Before 0.8.0b21 these lived in controller.py; they are still importable
 from there (bgcache.controller.list_cameras etc.)."""
 import bisect
+import glob
+import json
 import math
 import os
+import re
 import shutil
 import time
 
@@ -212,15 +215,16 @@ PLANE_ATTRS = ("imageName", "useFrameExtension", "frameOffset", "frameExtension"
 
 
 def image_planes():
-    """Every camera image plane in your scene: [{name, camera, attrs, time,
-    visible}] (time: its frame follows the time slider)."""
+    """Every image plane in your scene: [{name, camera, attrs, time,
+    visible}] (time: its frame follows the time slider). b33: free planes
+    (cards not on a camera) too, as {camera: None, free: True, parent}, so
+    one made after Start reaches the background Maya at Refresh (their place
+    and size are sent as values, b17)."""
     out = []
     for shape in cmds.ls(type="imagePlane", long=True) or []:
         try:
             tr = (cmds.listRelatives(shape, parent=True, fullPath=True) or [shape])[0]
             cams = [c for c in (cmds.imagePlane(shape, query=True, camera=True) or []) if c]   # a free plane answers [""]
-            if not cams:
-                continue                       # free image planes aren't camera backdrops
             attrs = {}
             for attr in PLANE_ATTRS:
                 plug = "%s.%s" % (shape, attr)
@@ -230,9 +234,12 @@ def image_planes():
             # hidden with H (transform or shape) or display mode None: off in the cache too
             visible = bool(cmds.getAttr(tr + ".visibility")) and bool(cmds.getAttr(shape + ".visibility")) \
                 and attrs.get("displayMode", 1) != 0
-            out.append({"name": tr.split("|")[-1], "camera": cams[0].split("|")[-1], "attrs": attrs,
-                        "time": any(cmds.nodeType(s) == "time" for s in src),
-                        "visible": visible})
+            plane = {"name": tr.split("|")[-1], "camera": cams[0].split("|")[-1] if cams else None, "attrs": attrs,
+                     "time": any(cmds.nodeType(s) == "time" for s in src), "visible": visible}
+            if not cams:                       # b33: a free plane, with the group it's in
+                plane["free"] = True
+                plane["parent"] = (cmds.listRelatives(tr, parent=True, fullPath=True) or [None])[0]
+            out.append(plane)
         except Exception as error:
             _ignored(error)
     return out
@@ -469,31 +476,126 @@ def _env_cut(spec, scene_file, environ=None):
     return (a, b) if a <= b else None
 
 
+def otio_length(path, shot):
+    """b36: the shot's length in an OpenTimelineIO file (plain JSON, read
+    without OpenTimelineIO itself): the most common length of the clips that
+    name the shot (at the studio: the editorial sound clips ax / dx / mx / sfx
+    beside each published P movie, 54 frames for a 1001-1054 shot). None
+    when it can't be read or no clip names the shot."""
+    try:
+        with open(path) as handle:
+            data = json.load(handle)
+    except (IOError, OSError, ValueError):
+        return None
+    lengths = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if str(node.get("OTIO_SCHEMA") or "").startswith("Clip."):
+                names = [node.get("name")] + [v for v in (node.get("metadata") or {}).values()
+                                              if isinstance(v, str)]
+                ref = node.get("media_reference") or {}
+                names.append(ref.get("target_url") if isinstance(ref, dict) else "")
+                rng = node.get("source_range") or {}
+                try:
+                    length = int(round(float((rng.get("duration") or {}).get("value"))))
+                except (TypeError, ValueError, AttributeError):
+                    length = 0
+                if length > 0 and any(shot.lower() in str(n or "").lower() for n in names):
+                    lengths.append(length)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(data)
+    if not lengths:
+        return None
+    return max(sorted(set(lengths)), key=lengths.count)
+
+
+def _version_of(path):
+    found = re.findall(r"_v(\d+)", os.path.basename(path))
+    return int(found[-1]) if found else -1
+
+
+def published_cut(scene_file):
+    """b36: (length, file) of the shot from the studio's newest published
+    cut file (profile "cut_files": patterns with {shot_folder} / {shot},
+    * allowed; the highest version wins), or None."""
+    patterns = profile.get("cut_files") or []
+    fields = profile.match_shot(scene_file or "") if patterns else None
+    if not fields or not fields.get("shot"):
+        return None
+    files = []
+    for pattern in ([patterns] if isinstance(patterns, str) else patterns):
+        try:
+            files += glob.glob(profile.fill(pattern, fields))
+        except (KeyError, ValueError):
+            continue
+    for path in sorted(set(files), key=lambda p: (_version_of(p), os.path.getmtime(p)), reverse=True):
+        length = otio_length(path, fields["shot"])
+        if length:
+            return length, path
+    return None
+
+
 def shot_range(scene_file, spec=None, environ=None):
     """What the player lays out (0.9.0b8). Returns {"start", "end": the
     whole shot as laid out; "cut": [a, b] (the shot's real length) or None;
-    "from": where the length came from ("studio", "outer range", "playback
-    range"); "maya": [a, b] your playback range (the inner time slider)}.
+    "from": where the length came from ("published", "outer range", "studio",
+    "playback range"); "maya": [a, b] your playback range (the inner time
+    slider); "file": the published cut file used; "studio": the launcher's
+    cut when it says something else}.
 
-    The shot: the studio's cut (when its launcher set one for this shot),
-    else Maya's outer range. Frames your playback range goes past it are
-    added, so the whole of what you work on is there; they show as outside
-    the cut (and go again when your range comes back inside it)."""
+    The shot (b36, Marek 2026-12-16: at the studio the launcher's cut was
+    out of date, 1001-1091 for a 1001-1054 shot): its length from the
+    studio's newest published cut file (the OTIO beside the P movie),
+    starting where the shot starts; else Maya's outer range; only then the
+    launcher's cut. Frames your playback range goes past the shot are added,
+    so the whole of what you work on is there; they show as outside the cut
+    (and go again when your range comes back inside it)."""
     if spec is None:
         spec = profile.get("shot_range_env") or {}
     inner = (int(math.floor(cmds.playbackOptions(query=True, minTime=True))),
              int(math.ceil(cmds.playbackOptions(query=True, maxTime=True))))
     outer = (int(math.floor(cmds.playbackOptions(query=True, animationStartTime=True))),
              int(math.ceil(cmds.playbackOptions(query=True, animationEndTime=True))))
-    cut = _env_cut(spec, scene_file, environ)
-    if cut:
-        found = "studio"
-    elif outer[0] <= inner[0] and inner[1] <= outer[1]:
+    env = _env_cut(spec, scene_file, environ)
+    outer_ok = outer[0] <= inner[0] and inner[1] <= outer[1]
+    try:
+        published = published_cut(scene_file)
+    except Exception as error:  # a broken pipeline file must never stop Start
+        print("bgcache: couldn't read the published cut: %s" % error)
+        published = None
+    path = None
+    if published:
+        length, path = published
+        first = env[0] if env else outer[0]
+        cut, found = (first, first + length - 1), "published"
+    elif outer_ok:
         cut, found = outer, "outer range"
+    elif env:
+        cut, found = env, "studio"
     else:
         cut, found = inner, "playback range"
     start, end = min(cut[0], inner[0]), max(cut[1], inner[1])      # the cut plus your range
-    return {"start": start, "end": end, "cut": [cut[0], cut[1]], "from": found, "maya": [inner[0], inner[1]]}
+    out = {"start": start, "end": end, "cut": [cut[0], cut[1]], "from": found, "maya": [inner[0], inner[1]]}
+    if path:
+        out["file"] = path
+    if env and tuple(env) != tuple(cut):
+        out["studio"] = [env[0], env[1]]
+    return out
+
+
+def range_text(shot):
+    """The Script Editor's line at Start: the shot, where its length came
+    from, your playback range, and the launcher's cut when it disagrees."""
+    return "shot %d-%d (%s%s), your playback range %d-%d%s" % (
+        shot["cut"][0], shot["cut"][1], shot["from"],
+        " " + os.path.basename(shot["file"]) if shot.get("file") else "",
+        shot["maya"][0], shot["maya"][1],
+        "; the launcher says %d-%d" % tuple(shot["studio"]) if shot.get("studio") else "")
 
 
 def playback_range():
@@ -842,6 +944,46 @@ REF_PLANE = "bgcache_reference"     # the reference image plane's name
 DISPLAY_LAYER_ATTRS = ("visibility", "displayType", "hideOnPlayback", "enabled")
 
 
+def maya_ui_scale():
+    """(Maya's interface scale, the screen scale Qt already applies in this
+    Maya). Maya's setting (Preferences > Interface > UI Elements > Interface
+    scaling) includes the system's scaling on Windows. (1.0, 1.0) if unknown."""
+    scale = dpr = 1.0
+    try:
+        scale = float(cmds.mayaDpiSetting(query=True, realScaleValue=True) or 1.0)
+    except Exception as error:
+        _ignored(error)
+    try:
+        try:
+            from PySide6 import QtGui
+        except ImportError:  # Maya 2024 and earlier (PySide2)
+            from PySide2 import QtGui
+        screen = QtGui.QGuiApplication.primaryScreen()
+        dpr = float(screen.devicePixelRatio()) if screen else 1.0
+    except Exception as error:
+        _ignored(error)
+    return scale, dpr
+
+
+def player_scale_env(env, scale, dpr):
+    """b29: the player is its own program, so it doesn't get Maya's interface
+    scaling. It starts with the same Qt settings as this Maya (env), which
+    give it this Maya's screen scale (dpr); QT_SCALE_FACTOR makes up the
+    difference to Maya's own scale, so its writing, buttons and icons are
+    the size of Maya's. Returns the factor set (1.0: nothing to do)."""
+    if not scale or not dpr or scale <= 0 or dpr <= 0:
+        return 1.0
+    extra = scale / dpr
+    if abs(extra - 1.0) < 0.05:
+        return 1.0
+    try:
+        have = float(env.get("QT_SCALE_FACTOR") or 1.0)
+    except ValueError:
+        have = 1.0
+    env["QT_SCALE_FACTOR"] = "%.3f" % max(0.5, min(4.0, have * extra))
+    return extra
+
+
 ANIM_LAYER_FLAGS = ("mute", "solo", "override", "passthrough")
 
 
@@ -891,6 +1033,21 @@ def display_layer_values():
             except Exception as error:
                 _ignored(error)
     return values
+
+
+def display_layer_members():
+    """b31: who's in each display layer: {layer: sorted full names}. bgcache
+    follows these after Start (something put in a layer, or a new layer),
+    so turning a layer off hides the same things in the background Maya."""
+    out = {}
+    for layer in cmds.ls(type="displayLayer") or []:
+        if layer == "defaultLayer":
+            continue
+        try:
+            out[layer] = sorted(cmds.editDisplayLayerMembers(layer, query=True, fullNames=True) or [])
+        except Exception as error:
+            _ignored(error)
+    return out
 
 
 def _fmt(seconds):

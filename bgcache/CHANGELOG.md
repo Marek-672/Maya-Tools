@@ -1,5 +1,94 @@
 # Changelog
 
+## 0.9.0 beta 37
+
+**Drawings, redesigned.** Notes are usually drawn over a movie, not the live
+cache, so they now belong to the shot instead of a camera, and finding
+other people's notes needs no instructions.
+
+- **Drawings belong to the shot.** Everyone's notes on a shot show whatever
+  camera or movie you're looking at. Drawings saved per camera by earlier
+  versions show together (nothing is lost; the old files are left as they
+  were), and your first save brings yours into the shot's file.
+- **The red count on Draw** says how many people have new drawings on shots
+  of your sequence. Click it: a list of who drew on which shots, a tick box
+  each (your shot ticked already; **+** = not in your continuity yet).
+  **Show** adds the ticked shots to your continuity, shows those drawings
+  and goes to the first new one; the rest are dismissed. **Dismiss all**.
+  Nothing on screen changes by itself: someone you already show stays on
+  the save you had until you take the update. What you've seen is kept for
+  you only.
+- **A version dropdown on each person's row** (yours too): the row says
+  which save is on screen (v7), the list shows the last 10 saves with when
+  and what each was drawn over ("v7 · Tue 10:42 · over P v008"). An older
+  one is view-only, with an **OLD VERSION** tag on the picture; leaving Draw
+  goes back to the newest. Drawing on an old save of yours makes it your
+  newest again. (It replaces History.)
+- **A grey pencil on continuity cards** when other people have drawings on
+  that shot (hover: who), so dismissed notes are easy to find again.
+- **Ticks on the timeline in each person's colour** (yours blue, the same
+  colour as their dot in the Draw strip), only for drawings you're showing;
+  a red dot on a new one until you stop on that frame.
+- **The Draw strip** names the shot whose layers it lists (it follows when
+  you stop on a continuity shot, not while playing). People and layers sit
+  under the pen and colours with room for three rows at least; Show (Hold,
+  Onion skin, Paper) and Share fold, and fold by themselves when the window
+  is short, so the layer list is never squeezed out.
+- **A short player window works:** the Draw strip scrolls instead of
+  holding the window open, and its sections fold to fit.
+- **The shot's length.** Maya's outer range (the ends of the range slider)
+  now comes before a launcher's cut numbers (`shot_range_env`), and a studio
+  can point bgcache at a published cut file instead (`cut_files`: an
+  OpenTimelineIO file per shot; see PIPELINE_SETUP.md). The frame range's
+  tooltip says where the length came from, and what the launcher says when
+  it disagrees.
+
+## 0.9.0 beta 34
+
+- **Draw | eye** on the playback bar: Draw turns drawing on and off; the eye
+  shows or hides all drawings, and is lit blue while drawings show. Hiding
+  them keeps the drawing tools up; drawing a stroke shows them again.
+- **A loading bar** for Start (in the picture: what it's doing and about
+  how long is left, learnt from your last starts) and for Reload scene (on
+  the playback bar).
+- **Repainting skin weights** shows the orange note, and Refresh asks to
+  reload the scene so the new weights are in the player.
+- A free image plane made after Start shows after Refresh; deleting the last
+  image plane is followed too.
+
+## 0.9.0 beta 32
+
+- **No sound on some Windows PCs fixed** ("no audio output"): the player now
+  plays in the sound device's own format (for example 48 kHz, 32-bit,
+  surround/HDMI) when the device won't take the sound as it is. Thanks to
+  the user who reported it with their player.log.
+
+## 0.9.0 beta 31
+
+- Objects put into a display layer after Start (or a layer made after
+  Start) are now hidden in the player too when you turn the layer off.
+
+## 0.9.0 beta 30
+
+- **Picture size: 1080p, 720p or 540p.** A pull-down on the playback bar
+  next to the frame range. 1080p (the new default) stays sharp when you zoom
+  far in; 540p is the fastest. Your choice is remembered. Changing it
+  re-renders the shot while the old frames keep playing. Drawings line up
+  at every size.
+- **One bgcache menu.** View, Sound, Scene and Help are now sections of
+  the bgcache menu, with Restart and Stop at the bottom.
+- **Another Maya updated bgcache?** The player says so and offers
+  **Restart bgcache** to load the new one without closing Maya.
+- Renaming a camera is noticed: Refresh offers to reload the scene.
+
+## 0.9.0 beta 29
+
+- **The player is the size of Maya's interface.** Its writing, buttons and
+  icons follow Maya's own interface scaling, so on a 4K screen they're no
+  longer tiny.
+- The Draw strip's **Send to Maya's Blue Pencil** button has its own row,
+  so its name fits.
+
 ## 0.9.0 beta 28
 
 - **Zoom and pan in the player.** Hold your Maya 2D Pan/Zoom key (\\ unless

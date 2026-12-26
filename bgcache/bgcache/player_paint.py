@@ -101,6 +101,9 @@ class PaintMixin(object):
         if ref:
             return "the %s movie has no frame here (it's shorter than the shot)" % seg["label"]
         if live and self._loading():
+            if not (self._warning and "GPU" in self._warning) and self._paint_load_box(p, view):
+                text = "\n\n\n\n\n\n\n" if not self.view and self.cfg.get("cameras") else ""
+                return text + ("You can pick a camera from the Camera menu now." if text else "")
             self._paint_spinner(p, view)
             text = "\n\n\n\n%s" % self._loading_text()
             if not self.view and self.cfg.get("cameras"):
@@ -132,7 +135,12 @@ class PaintMixin(object):
             layer = mine.active_layer() if mine else None
             dot = " ●" if mine is not None and mine.dirty else ""     # unsaved
             on = "" if live else " ON %s" % place["shot"]             # b8: drawing on another shot
-            tag_y = self._overlay_tag(p, target, "DRAW%s · %s%s" % (on, layer["name"] if layer else "-", dot))
+            hidden = "" if self.drawer.show else " · drawings hidden"  # b34: eye shut, tools up
+            tag_y = self._overlay_tag(p, target, "DRAW%s · %s%s%s" % (on, layer["name"] if layer else "-", dot, hidden))
+            old = self.drawer.old_versions_text()
+            if old:                            # b35: an older save on screen: view only
+                tag_y = self._overlay_tag(p, target, "OLD VERSION · %s · view only" % old, y=tag_y,
+                                          color=QtGui.QColor(176, 112, 20))
         if live and not ref and getattr(self, "paused", False):
             tag_y = self._overlay_tag(p, target, "PAUSED", y=tag_y, pause_icon=True)
         if live and self.focus_range:         # b4: why playback stays in part of the shot
@@ -143,8 +151,9 @@ class PaintMixin(object):
             tag_y = self._overlay_tag(p, target, self.zoom.label(), y=tag_y)
         if live and self._outside_cut(frame):  # b8: animating past the cut
             self._overlay_tag(p, target, "OUTSIDE THE CUT %d-%d" % self._cut(), y=tag_y, color=OUTSIDE_CUT)
-        banner = self._reload_banner()
-        trouble = None if banner else self._health_banner()
+        self._reload_banner()               # b33: no banner over the picture; Reloading is on the bar
+        banner = None
+        trouble = self._health_banner()
         if time.time() < self._flash_until:
             self._overlay_top(p, target, self._flash)
         elif banner:
@@ -263,15 +272,25 @@ class PaintMixin(object):
                 self._paint_live_frames(p, bar, o, seg["n"], have, dirty, top)
             if o > 0:
                 p.fillRect(QtCore.QRect(x0 - 1, bar.y(), 2, bar.height()), QtGui.QColor(18, 18, 18))
-        xs = [bar.x() + int(bar.width() * (pos + 0.5) / n) for pos in self.drawn_positions()]
-        if xs:
-            # Drawn frames: 3 px orange ticks the full height of the bar with a
-            # dark edge, so they read over green and red. Edges first, so ticks
-            # on neighbouring frames don't cover each other.
-            for x in xs:
+        marks = [(bar.x() + int(bar.width() * (pos + 0.5) / n), color, new)
+                 for pos, color, new in self.drawn_marks()]
+        if marks:
+            # b35: drawn frames as 3 px ticks the full height of the bar, in the
+            # person's colour (yours blue), with a dark edge so they read over
+            # green and red; edges first, so neighbours don't cover each other.
+            # A red dot on top: someone's new drawing you haven't landed on yet.
+            for x, _color, _new in marks:
                 p.fillRect(QtCore.QRect(x - 2, bar.y(), 5, bar.height()), TICK_EDGE)
-            for x in xs:
-                p.fillRect(QtCore.QRect(x - 1, bar.y(), 3, bar.height()), TICK)
+            for x, color, _new in marks:
+                p.fillRect(QtCore.QRect(x - 1, bar.y(), 3, bar.height()), QtGui.QColor(color))
+            p.save()
+            p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+            p.setPen(QtGui.QPen(TICK_EDGE, 1))
+            p.setBrush(QtGui.QColor(229, 53, 43))
+            for x, _color, new in marks:
+                if new:
+                    p.drawEllipse(QtCore.QPointF(x + 0.5, bar.y() + 3.5), 3.5, 3.5)
+            p.restore()
         self._paint_maya_range(p, bar)
         self._paint_focus(p, bar)
         x = bar.x() + int(bar.width() * (self.pos + 0.5) / n)

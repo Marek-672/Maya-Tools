@@ -61,7 +61,7 @@ class PeopleMixin(object):
         """A person's row: their drawings as you accepted them (a snapshot),
         and your view of their layers (visible, opacity)."""
         entry = entry or {}
-        live = drawing.layers_path(self._root_of(cam), user, self._folder_of(cam))
+        live = self._live_of(user, cam)
         seen = self._seen_path(user, cam)
         accepted = entry.get("accepted")
         if not os.path.isfile(seen) and os.path.isfile(live):
@@ -77,10 +77,18 @@ class PeopleMixin(object):
         self._status(row)
         return row
 
+    def _live_of(self, user, cam):
+        """The file of a person's drawings on the shot of `cam` (b35: their
+        shot file, or their old camera files merged until they save on b35)."""
+        root = self._root_of(cam)
+        return (drawing.person_file(root, user) if self._folder_of(cam) == drawing.SHOT else None) or \
+            drawing.layers_path(root, user, self._folder_of(cam))
+
     def _status(self, row):
         """"update" (they've saved a newer version than the one you see),
         "revert" (you updated; the version before can come back), or
         "current"."""
+        row["live"] = self._live_of(row["user"], row["cam"])
         live = self._meta(drawing.file_rev(row["live"]))
         acc = row.get("accepted")
         if live and (not acc or (live["rev"], live["mtime"], live["size"]) !=
@@ -97,9 +105,9 @@ class PeopleMixin(object):
         self._ensure_linked(cam)
         return next((r for r in self.people.get(cam, []) if r["user"] == user), None)
 
-    def update_person(self, user):
+    def update_person(self, user, cam=None, quiet=False):
         """Show their newest drawings; the ones you had can come back (Revert)."""
-        row = self.person(user)
+        row = self.person(user, cam)
         if row is None:
             return
         cam = row["cam"]
@@ -116,7 +124,8 @@ class PeopleMixin(object):
         row["drawings"] = drawing.Drawings(row["seen"], (self.W, self.H), read_only=True, owner=user)
         self._status(row)
         self._save_rows(cam)
-        self.player._flash_message("Showing %s's newest drawings (Revert brings back the ones you had)" % user)
+        if not quiet:
+            self.player._flash_message("Showing %s's newest drawings (Revert brings back the ones you had)" % user)
         self.changed()
 
     def revert_person(self, user):
@@ -154,6 +163,9 @@ class PeopleMixin(object):
                 before = row["status"]
                 if self._status(row) != before:
                     changed = True
+        if self._checks % self.NEW_PEOPLE_EVERY == 1:
+            self.inbox_check()                 # b35: the red count (people with new drawings in your sequence)
+        self.jump_when_ready()
         if changed:
             self.changed()
         return changed
@@ -179,9 +191,9 @@ class PeopleMixin(object):
             self._save_rows(cam)
         return bool(new)
 
-    def set_person_visible(self, user, on):
+    def set_person_visible(self, user, on, cam=None):
         """The eye on a person's heading: all their layers on or off."""
-        row = self.person(user)
+        row = self.person(user, cam)
         if row is None:
             return
         for layer in row["drawings"].layers:
@@ -189,6 +201,101 @@ class PeopleMixin(object):
         row["hide_new"] = False
         self._save_rows(row["cam"])
         self.changed()
+
+    # ------------------------------------------------------------ versions (b35)
+    # Each person's row (yours too) has a version dropdown: their last saves
+    # on this shot (v7 · Tue 10:42 · over P v008). An older one is shown
+    # view-only; leaving Draw puts everyone back on the current one.
+    def person_versions(self, row):
+        return drawing.versions_of(row["live"]) if row.get("live") and os.path.isfile(row["live"]) else []
+
+    def view_person_version(self, user, path, cam=None):
+        """Show one of a person's saves. Their newest: take it (like Update)."""
+        row = self.person(user, cam)
+        if row is None:
+            return
+        versions = self.person_versions(row)
+        if versions and path == versions[0]["path"]:
+            row.pop("old", None)
+            if self._status(row) == "update":
+                self.update_person(user, row["cam"], quiet=True)
+                self.mark_seen(self.shot_of(row["cam"]), user)
+            else:
+                row["drawings"] = drawing.Drawings(row["seen"], (self.W, self.H), read_only=True, owner=user)
+        else:
+            number = next((v["number"] for v in versions if v["path"] == path), None)
+            row["drawings"] = drawing.Drawings(path, (self.W, self.H), read_only=True, owner=user)
+            row["old"] = number
+        self.changed()
+
+    def shown_number(self, row):
+        """The version number a person's row shows (v7)."""
+        if row.get("old") is not None:
+            return row["old"]
+        return int(row["drawings"].rev or 0)
+
+    def my_versions(self, cam=None):
+        """Your saves on the shot on screen, newest first ([] before your first save)."""
+        mine = self.mine_now(cam)
+        return drawing.versions_of(mine.path) if mine is not None and os.path.isfile(mine.path) else []
+
+    def view_my_version(self, path):
+        """Show one of your own saves, view-only (the orange tag); your
+        current one: back to drawing. Drawing on an old one copies it forward
+        as your newest (press())."""
+        cam = self.cam()
+        mine = self.mine_now(cam)
+        if mine is None:
+            return
+        if path == mine.path:
+            self.old_mine.pop(cam, None)
+        else:
+            old = drawing.Drawings(path, (self.W, self.H), read_only=True, owner=self.user)
+            old.number = next((v["number"] for v in drawing.versions_of(mine.path) if v["path"] == path), old.rev)
+            self.old_mine[cam] = old
+        self.changed()
+
+    def viewing_old(self, cam=None):
+        """The version number of your own old save on screen, or None."""
+        old = self.old_mine.get(cam or self.cam())
+        return getattr(old, "number", None) if old is not None else None
+
+    def copy_forward(self):
+        """You drew on an old version of yours: it becomes your newest (saved
+        again; the one it replaces is kept), and drawing carries on."""
+        cam = self.cam()
+        old = self.old_mine.pop(cam, None)
+        mine = self.mine_now(cam)
+        if old is None or mine is None:
+            return
+        error = mine.restore(old.path)
+        self.player._flash_message("Couldn't bring v%s forward: %s" % (old.number, error) if error else
+                                   "v%s is your newest again (saved as v%d)" % (old.number, mine.rev), 4.0)
+
+    def old_versions_text(self, cam=None):
+        """"you v5, Sam v3" for older saves on screen, or ""."""
+        cam = cam or self.cam()
+        parts = []
+        if self.viewing_old(cam) is not None:
+            parts.append("you v%s" % self.viewing_old(cam))
+        for row in self.people.get(cam, []):
+            if row.get("old") is not None:
+                parts.append("%s v%s" % (row["user"], row["old"]))
+        return ", ".join(parts)
+
+    def back_to_current(self):
+        """Leaving Draw: every older version you were looking at goes back to
+        the current one (yours and other people's)."""
+        changed = bool(self.old_mine)
+        self.old_mine.clear()
+        for rows in self.people.values():
+            for row in rows:
+                if row.pop("old", None) is not None:
+                    row["drawings"] = drawing.Drawings(row["seen"], (self.W, self.H), read_only=True,
+                                                       owner=row["user"])
+                    changed = True
+        if changed:
+            self.changed()
 
     def person_visible(self, row):
         return any(self.layer_view(row, layer)[0] for layer in row["drawings"].layers)

@@ -13,6 +13,7 @@ from bgcache.drawui_common import *  # noqa: F401,F403 (Qt, drawing, profile, co
 from bgcache.drawui_icons import *  # noqa: F401,F403
 from bgcache.drawui_icons import icon, paint_strokes, ICONS  # noqa: F401
 from bgcache.drawui_people import PeopleMixin, BlueRow  # noqa: F401
+from bgcache.drawui_news import NewsMixin
 from bgcache.drawui_saving import SavingMixin
 from bgcache.drawui_strokes import StrokesMixin
 from bgcache.drawui_widgets import *  # noqa: F401,F403
@@ -81,7 +82,7 @@ class KeyMap(object):
         return " / ".join(hotkeys.spec_text(s) for s in self.specs.get(action) or []) or "-"
 
 
-class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
+class Drawer(PeopleMixin, NewsMixin, SavingMixin, StrokesMixin):
     """Drawing state for the player: rows, input, painting, saving.
 
     Other people's drawings: you see a snapshot of their file (the version
@@ -94,8 +95,11 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
     def __init__(self, player):
         self.player = player
         cfg = player.cfg
-        self.W = int(cfg.get("width") or 960)
-        self.H = int(cfg.get("height") or 540)
+        # b30: drawings live in their own fixed space (the old 960x540 cache
+        # size), whatever the picture size: they line up at 540p, 720p and
+        # 1080p, and drawings made before b30 are unchanged.
+        from bgcache.common import DRAW_SPACE
+        self.W, self.H = DRAW_SPACE
         self.user = cfg.get("user") or drawing.user_name()
         self.root = cfg.get("drawings_root") or drawing.drawings_root(cfg.get("original_scene"))
         # used when the drawings folder can't be written
@@ -123,6 +127,10 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
         self.mine = {}            # camera folder -> Drawings
         self.people = {}          # camera folder -> [person row, see _open_person]
         self.blue = {}            # camera folder -> [BlueRow]
+        self.news = {}            # b35: user -> {shot: frames} new since you last took or dismissed them
+        self.drawn_by = {}        # b35: shot -> other people with drawings there (the grey pencil)
+        self.old_mine = {}        # b35: key -> an older save of yours on screen (view-only)
+        self.pending_jump = None  # b35: (shot, frame) to go to once that shot is in the reel
         self.selected = None      # imported row key selected (for the trash button)
         self.stroke = None        # stroke being drawn
         self.erasing = False
@@ -173,7 +181,7 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
         pl = self.player
         if not pl.view:
             return None
-        live = drawing.camera_folder(pl.view)
+        live = drawing.SHOT              # b35: drawings belong to the shot, whatever the camera
         segments = getattr(pl, "segments", None)
         if not segments:          # before the reel is built: your shot
             try:
@@ -214,15 +222,20 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
         return root
 
     def folder_for(self, shot):
-        """The camera folder on another shot: your camera's name with your
-        shot's name in it swapped for that shot's (m0850_0630_cam ->
-        m0850_0640_cam); a camera named the same in every shot stays as it is."""
-        mine = drawing.camera_folder(self.player.view)
-        live = self.player.live_shot or ""
-        if live and shot and live.lower() in mine.lower():
-            i = mine.lower().index(live.lower())
-            return mine[:i] + shot + mine[i + len(live):]
-        return mine
+        """b35: every shot's drawings are in its shot folder (before b35: the
+        camera's name with the shot swapped in)."""
+        return drawing.SHOT
+
+    def key_for(self, shot):
+        """The drawings key of a shot of the sequence: "shot" for yours,
+        "shot@<name>" for the others (see place())."""
+        if not shot or shot == self.player.live_shot:
+            return drawing.SHOT
+        return "%s@%s" % (drawing.SHOT, shot)
+
+    def shot_of(self, key):
+        """The shot a key is for (yours: the live shot)."""
+        return key.split("@", 1)[1] if "@" in (key or "") else self.player.live_shot
 
     def _root_of(self, key):
         return self.root if "@" not in (key or "") else self.root_for(key.split("@", 1)[1])
@@ -252,7 +265,12 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
         return place["frame"] if place else None
 
     def follow_place(self):
-        """The picture moved to another shot: the strip shows that shot's layers."""
+        """The picture moved to another shot: the strip shows that shot's
+        layers. b35 (Marek): only once you stop there, not while playing
+        through, so the strip doesn't flicker from shot to shot."""
+        if getattr(self.player, "playing", 0):
+            return
+        self.clear_seen_marks()
         key = self.cam()
         if key != getattr(self, "_last_key", None):
             self._last_key = key
@@ -276,6 +294,13 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
                 if os.path.isfile(alt):
                     path = alt
             self.mine[cam] = drawing.Drawings(path, (self.W, self.H), owner=self.user)
+            if not os.path.isfile(path):
+                # b35: no shot file yet: your drawings from before b35 (one
+                # file per camera) are brought together; Save writes them as one
+                old = drawing.merged_data(drawing.old_camera_files(self._root_of(cam), self.user))
+                if old:
+                    self.mine[cam]._apply(old)
+                    self.mine[cam].rev = int(old.get("rev") or 0)
             if self.mine[cam].recovery():
                 QtCore.QTimer.singleShot(0, lambda c=cam: self.offer_recovery(c))   # never inside a paint
         self._ensure_linked(cam)
@@ -311,7 +336,16 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
         self.player.canvas.update()
 
     def set_on(self, on):
+        """Draw mode on or off. b33: Draw always shows drawings (the eye goes
+        on). b35: other people's new drawings come in only through the red
+        count (inbox), not by opening Draw; leaving Draw puts every layer
+        you looked at an older version of back on its current one."""
+        was = self.on
         self.on = on
+        if on and not self.show:
+            self.set_show(True)
+        if was and not on:
+            self.back_to_current()
         if self.panel is not None:
             self.panel.setVisible(on)
             self.panel.refresh()
@@ -322,6 +356,15 @@ class Drawer(PeopleMixin, SavingMixin, StrokesMixin):
             pass
         if not on:
             self.hover = None
+        self.player.update_draw_buttons()
+        self.player.canvas.update()
+
+    def set_show(self, on):
+        """Show or hide every drawing (the eye beside Draw). b34 (Marek): its
+        own switch: hiding drawings keeps the drawing tools up (a look at the
+        clean picture); drawing a stroke turns it back on (press())."""
+        self.show = bool(on)
+        self.save_prefs()
         self.player.update_draw_buttons()
         self.player.canvas.update()
 

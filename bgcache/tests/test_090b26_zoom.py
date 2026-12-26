@@ -52,5 +52,5 @@ assert "cmds.bluePencilFrame(importArchive=slashed)" in c and 'replace("\\\\", "
 assert "def _fill_bp_window" in c and '"pencil" in (w.windowTitle() or "").lower()' in c and "w.accept()" in c
 print("ok: Maya 2024: bgcache fills in Blue Pencil's import window and presses Import")
 assert "cmds.bluePencilFrame(importFrames=True)" in c          # older Maya: the import dialog, as before
-assert 'self.drawer.player.send_cmd("bp_import", path=path, direct=True)' in d and '_button("Send to Maya"' in d
+assert 'self.drawer.player.send_cmd("bp_import", path=path, direct=True)' in d and '_button("Send to Maya\'s Blue Pencil"' in d
 print("ok: Send to Maya puts the drawings straight into Blue Pencil; older Maya falls back to the import dialog")

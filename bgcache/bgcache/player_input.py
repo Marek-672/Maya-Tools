@@ -123,6 +123,25 @@ class InputMixin(object):
             out += [o + f - first for f in drawn if 0 <= f - first < seg["n"]]
         return sorted(out)
 
+    def drawn_marks(self):
+        """b35: the timeline's ticks: [(reel position, colour, new)] for every
+        visible drawing, each in its person's colour (yours blue); new = red
+        dot, someone's drawing you took from the red count and haven't
+        landed on yet. Nothing with the eye shut."""
+        out = []
+        for o, seg in self._offsets():
+            try:
+                place = self.drawer.place(o)
+                marks = self.drawer.tick_marks(place["key"]) if place else {}
+                new = self.drawer.new_frames(place["key"]) if place else set()
+            except Exception:  # drawings not ready yet: no marks
+                continue
+            first = self.start if seg["kind"] == "live" else int(seg.get("first") or 0)
+            for f, color in marks.items():
+                if 0 <= f - first < seg["n"]:
+                    out.append((o + f - first, color, f in new))
+        return sorted(out)
+
     def step_drawing(self, delta):
         """Go to the next (1) or previous (-1) drawing. Past the last one it
         cycles back to the first (and before the first, to the last)."""
@@ -409,15 +428,6 @@ class InputMixin(object):
             else:
                 event.ignore()
 
-    def update_draw_buttons(self):
-        self.b_draw.setChecked(self.drawer.on)
-        self.b_drawings.setChecked(self.drawer.show)
-
-    def _set_show_drawings(self, on):
-        self.drawer.show = on
-        self.drawer.save_prefs()
-        self.canvas.update()
-
     def _set_gate_mask(self, on):
         self.gate_mask = on
         self.b_gate.setChecked(on)
@@ -431,7 +441,7 @@ class InputMixin(object):
         for cam in self.cfg.get("cameras") or []:
             if cam.get("name") == self.view:
                 gate = cam.get("gate")
-        W, H = int(self.cfg.get("width") or 960), int(self.cfg.get("height") or 540)
+        W, H = self.drawer.W, self.drawer.H          # b30: the drawings' space, any picture size
         rect = self.drawui.drawing.film_gate_rect(gate, W, H)
         if rect is None:
             return

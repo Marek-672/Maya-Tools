@@ -34,6 +34,24 @@ def structure_changes(old, new):
         diff = int(new.get(key) or 0) - int(old.get(key) or 0)
         if diff:
             out.append("%s %s" % (plural(abs(diff), one, many), "added" if diff > 0 else "removed"))
+    out += camera_changes(old.get("cameras"), new.get("cameras"))
+    return out
+
+
+def camera_changes(old, new):
+    """b30: cameras renamed or gone since the background Maya's copy was made."""
+    if old is None or new is None:
+        return []
+    gone = [c for c in old if c not in new]
+    came = [c for c in new if c not in old]
+    short = lambda c: c.split("|")[-1]
+    if len(gone) == 1 and len(came) == 1:
+        return ["camera %s renamed to %s" % (short(gone[0]), short(came[0]))]
+    out = []
+    if gone:
+        out.append("%s renamed or deleted (%s)" % (plural(len(gone), "camera"), ", ".join(short(c) for c in gone[:3])))
+    if came:
+        out.append("%s added" % plural(len(came), "camera"))
     return out
 
 
@@ -63,7 +81,8 @@ EVENTS = {
     "reference-added": "a reference was added", "reference-removed": "a reference was removed",
     "reference-loaded": "a reference was loaded", "reference-unloaded": "a reference was unloaded",
     "imported": "something was imported", "constraint": "a constraint was made",
-    "anim-layer": "an animation layer was made",
+    "anim-layer": "an animation layer was made", "camera-renamed": "a camera was renamed",
+    "skin-weights": "skin weights changed",                       # b33
 }
 
 
