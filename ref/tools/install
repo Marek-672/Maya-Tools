@@ -1,0 +1,5 @@
+#!/bin/sh
+# Install or update MKReference for Maya, for whoever runs it (into their own ~/maya folder).
+# Close Maya first. Runs install_ref_tool.py from this same folder (newest build in releases/).
+here="$(dirname "$(readlink -f "$0")")"
+exec python3 "$here/install_ref_tool.py" "$@"

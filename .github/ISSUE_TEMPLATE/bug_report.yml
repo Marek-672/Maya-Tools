@@ -8,13 +8,14 @@ body:
       label: Which tool?
       options:
         - BGCache
+        - MKReference
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Tool version
-      description: "BGCache: Help > About in the player, or the name of the zip you installed."
+      description: "BGCache: Help > About in the player. MKReference: the window title. Or the name of the zip you installed."
       placeholder: "0.9.0b1"
     validations:
       required: true
@@ -40,7 +41,10 @@ body:
         BGCache: attach worker.log, player.log and trace.log from
         ~/.bgcache/logs/<newest folder>/, and paste what BGCache printed in
         Maya's Script Editor. Help > Self-test in the player prints a short
-        report that helps too. Please leave out anything from a studio
+        report that helps too.
+        MKReference: attach ~/.ref_tool/logs/selftest.txt, made by running
+        import ref_tool; ref_tool.selftest() in the Script Editor (Python tab).
+        Please leave out anything from a studio
         production (shot names, file paths you can't share).
   - type: markdown
     attributes:

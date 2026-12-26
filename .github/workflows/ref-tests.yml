@@ -1,0 +1,45 @@
+name: MKReference tests
+
+# The automatic checks: no Maya needed (a small stand-in), the window runs in real Qt.
+on:
+  push:
+    paths: ["ref/**", ".github/workflows/ref-tests.yml"]
+  pull_request:
+    paths: ["ref/**", ".github/workflows/ref-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, python: "3.10", qt: "PySide2"}      # Maya 2024
+          - {os: ubuntu-latest, python: "3.13", qt: "PySide6"}     # Maya 2027
+          - {os: windows-latest, python: "3.13", qt: "PySide6"}
+          - {os: macos-latest, python: "3.13", qt: "PySide6"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: ffmpeg and Qt's libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libegl1 libgl1 libpulse-mainloop-glib0 libxkbcommon0
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - run: python -m pip install ${{ matrix.qt }} ${{ matrix.qt == 'PySide2' && '"numpy<2"' || 'numpy' }}
+      - name: Run the tests
+        working-directory: ref
+        run: python tests/run_tests.py
