@@ -87,6 +87,19 @@ class ShotCard(QtWidgets.QFrame):
         if live:
             self.name.setStyleSheet("font-weight: bold; color: #f5d7a8")
         row.addWidget(self.name)
+        # b35 (Marek): a quiet grey pencil when other people have drawings on
+        # this shot, so they can be found again (hover: who). Not a notice:
+        # it shows whether drawings are shown or hidden.
+        self.pencil = QtWidgets.QLabel()
+        self.pencil.setObjectName("cardPencil")
+        try:
+            from bgcache.drawui_icons import icon
+            self.pencil.setPixmap(icon("pen", "#9a9ca2", 12).pixmap(12, 12))
+        except Exception:  # no icon: a plain mark
+            self.pencil.setText("\u270e")
+            self.pencil.setStyleSheet("color: #9a9ca2; font-size: 11px")
+        self.pencil.setVisible(False)
+        row.addWidget(self.pencil)
         row.addStretch(1)
         row.addWidget(self.dept)
         lay.addLayout(row)
@@ -101,6 +114,13 @@ class ShotCard(QtWidgets.QFrame):
             self.check.setStyleSheet(_checkbox_style())
             self.check.move(5, 5)
             self.check.clicked.connect(lambda on: player.stage(shot, on))
+
+    def set_pencil(self, users):
+        """b35: the grey pencil: other people with drawings on this shot."""
+        users = list(users or [])
+        self.pencil.setVisible(bool(users))
+        if users:
+            self.pencil.setToolTip("Drawings by %s" % ", ".join(users))
 
     def set_info(self, info, image, text=None):
         if image is not None and not image.isNull():
@@ -364,6 +384,12 @@ class Continuity(object):
                     self._prepare(name)
             self._save_prefs()
             self._refresh_cards()
+            drawer = getattr(self, "drawer", None)
+            if drawer is not None:              # b35: the red count and grey pencils for the whole sequence
+                try:
+                    drawer.inbox_check(every_shot=True)
+                except Exception as error:  # drawings are extra: the strip carries on
+                    print("bgcache player: couldn't look for drawings in the sequence: %s" % error)
             if self.live_ref:
                 self._prepare_live_ref()
             QtCore.QTimer.singleShot(0, self._scroll_to_live)

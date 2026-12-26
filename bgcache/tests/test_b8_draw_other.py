@@ -36,29 +36,29 @@ player = types.SimpleNamespace(
     _locate=_locate, _flash_message=lambda text, seconds=3.0: flashes.append(text), _save_prefs=lambda: None)
 d = drawui.Drawer(player)
 d.root = profile.drawings_root(scene)
-assert d.place()["key"] == "sq050_0472_cam" and d.place()["frame"] == 1007 and d.place()["first"] == 1001
+assert d.place()["key"] == "shot" and d.place()["frame"] == 1007 and d.place()["first"] == 1001
 player.pos = 5
 place = d.place()
 other = os.path.join(jobs, "BIRDS", "sq050_0471", "maya", "bgcache")
-assert place == {"key": "sq050_0471_cam@sq050_0471", "root": other, "folder": "sq050_0471_cam",
+assert place == {"key": "shot@sq050_0471", "root": other, "folder": "shot",
                  "shot": "sq050_0471", "frame": 1006, "first": 1001, "last": 1024}, place
-print("ok: on a shot before yours: its drawings folder, its camera folder (your camera's name with its shot), its frame")
+print("ok: on a shot before yours: its drawings folder, its shot folder (b35: no camera), its frame")
 player.view = "|shotCam"
-assert d.folder_for("sq050_0471") == "shotCam"
+assert d.folder_for("sq050_0471") == "shot"
 player.view = "|sq050_0472_cam"
-print("ok: a camera named the same in every shot keeps its name")
+print("ok: b35: whatever the camera, drawings go to the shot")
 
 assert d.press(Pt(100, 100)); d.move(Pt(200, 120)); d.move(Pt(300, 140)); d.release(Pt(300, 140))
 mine = d.mine_now()
-assert mine.path == os.path.join(other, "artist", "drawings", "sq050_0471_cam", "layers.json")
+assert mine.path == os.path.join(other, "artist", "drawings", "shot", "layers.json")
 assert mine.dirty and d.ticks() == {1006}
 assert d.save_now() and json.load(open(mine.path))["layers"][0]["frames"].get("1006")
 print("ok: a stroke on that shot is saved in its folder, under your name, on its frame (1006)")
-assert d.ticks("sq050_0472_cam") == set()
+assert d.ticks("shot") == set()
 print("ok: your own shot's drawings are separate")
 
 # that shot's own artist sees you among the people with drawings there
-seen = drawing.find_people(other, "sam", "sq050_0471_cam")
+seen = drawing.find_people(other, "sam")
 assert [p["user"] for p in seen] == ["artist"]
 print("ok: sq050_0471's artist finds your drawings there, like anyone else's")
 

@@ -101,3 +101,28 @@ w.show_planes = False
 w._apply_plane_visibility()
 assert editor["imagePlane"] is False
 print("ok: no reference plane and Show > Image Planes off: no image planes drawn or loaded in the cache")
+
+# ---- b33: a free image plane (a card, no camera) made after Start reaches the background Maya
+def imagePlane3(shape=None, query=False, camera=None, fileName=None):
+    if query:
+        return [planes[shape.strip("|").split("|")[0]]["camera"]]
+    planes["imagePlane1"] = {"camera": camera or "", "attrs": {"imageName": fileName}, "ref": False, "time": False}
+    return ["imagePlane1", "imagePlaneShape1"]
+parented = []
+cmds.imagePlane = imagePlane3
+cmds.parent = lambda node, group: (parented.append((node, group)), ["|" + node.strip("|")])[1]
+setattrs.clear()
+card = {"name": "refCard", "camera": None, "free": True, "parent": "|cards", "visible": True, "time": False,
+        "attrs": {"imageName": "/ref/run.mov", "sizeX": 3.0}}
+mine2 = [m for m in mine if m["name"] in planes] + [card]
+w.sync_image_planes(mine2)
+assert "refCard" in planes and planes["refCard"]["camera"] == "", planes
+assert parented == [("refCard", "|cards")] and setattrs.get("|refCard|refCardShape.sizeX") == 3.0
+w.sync_image_planes([m for m in mine2 if m["name"] != "refCard"])
+assert "refCard" not in planes, "a free plane you deleted is removed too"
+wsrc = open(os.path.join(REPO, "bgcache", "worker.py")).read()
+assert wsrc.index('self.sync_image_planes(msg["image_planes"])') < wsrc.index('for plug, value in msg.get("values") or []:')
+ssrc = open(os.path.join(REPO, "bgcache", "scene.py")).read()
+assert 'plane["free"] = True' in ssrc and "continue                       # free image planes" not in ssrc
+print("ok: b33: a free plane made after Start is made at Refresh (in its group), before its place and size are set; "
+      "one you deleted is removed")

@@ -1,4 +1,4 @@
-"""Player: Help > Check for updates, Help > Report a problem (with its dialog) and the camera menu.
+"""Player: bgcache > Check for updates, bgcache > Report a problem (with its dialog) and the camera menu.
 
 Part of the Player (bgcache/player.py); see DEVELOPER.md."""
 from bgcache.player_common import *  # noqa: F401,F403 (Qt, colours, helpers)
@@ -7,7 +7,7 @@ from bgcache import common, __version__  # noqa: F401
 
 
 class ReportDialog(QtWidgets.QDialog):
-    """Help > Report a problem: what happened, an optional email, what goes
+    """bgcache > Report a problem: what happened, an optional email, what goes
     in the report, Hide names, then Send (if switched on) or Save report."""
 
     def __init__(self, parent, items, can_send):
@@ -62,9 +62,9 @@ class ReportDialog(QtWidgets.QDialog):
 
 class MenusMixin(object):
     # ---------------------------------------------------------------- updates
-    # 0.9.0b2: only when you ask (Help > Check for updates). Nothing checks or
+    # 0.9.0b2: only when you ask (bgcache > Check for updates). Nothing checks or
     # installs by itself, and there's no Update button: the answer shows in the
-    # Help menu. Studio builds look in the profile's releases folder, others
+    # bgcache menu. Studio builds look in the profile's releases folder, others
     # on GitHub (bgcache's only network use, and only on that click).
     def _update_source(self):
         cfg = self.cfg or {}
@@ -170,7 +170,7 @@ class MenusMixin(object):
 
     # ---------------------------------------------------------------- reports
     def report_problem(self):
-        """Help > Report a problem: what you write, plus the logs, in one zip.
+        """bgcache > Report a problem: what you write, plus the logs, in one zip.
         You see the list first. Send only when the profile has reports_url."""
         from bgcache import report
         edition = "full" if self.has_continuity else "simple"
@@ -198,7 +198,7 @@ class MenusMixin(object):
     def _report_sent(self, result):
         self._flash_message(result.get("message") or "Couldn't send the report")
         if not result.get("ok"):
-            print("bgcache player: report %s (use Help > Report a problem > Save report...)" % result.get("message"))
+            print("bgcache player: report %s (use bgcache > Report a problem > Save report...)" % result.get("message"))
 
     def _open_url(self, url):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
@@ -235,7 +235,7 @@ class MenusMixin(object):
                                 self._flash_message("Update didn't download: %s" % got.get("message"), 8.0))
 
     def go_back_to(self, item):
-        """b6: Help > Check for updates > Go back to an earlier version: put
+        """b6: bgcache > Check for updates > Go back to an earlier version: put
         that version back the way an update installs (the copy you leave is
         kept, so Check for updates can bring it back)."""
         box = QtWidgets.QMessageBox(self)

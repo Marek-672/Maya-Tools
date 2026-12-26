@@ -1,4 +1,4 @@
-"""Updates, only when you ask (0.9.0b2): Help > Check for updates in the
+"""Updates, only when you ask (0.9.0b2): bgcache > Check for updates in the
 player. Nothing checks by itself and nothing installs by itself.
 
 Where it looks:
@@ -266,7 +266,7 @@ def github_releases(repo, timeout=8.0):
 
 
 def check_github(repo, current, system_name, edition, timeout=8.0):
-    """What Help > Check for updates shows, from GitHub: a dict with state
+    """What bgcache > Check for updates shows, from GitHub: a dict with state
     "newer" (and version, notes, page, zip_url, zip_name), "latest" or
     "error" (and message, page)."""
     page = "https://github.com/%s/releases" % repo
@@ -341,7 +341,6 @@ def _forget_loaded_code():
 
 def update_and_restart(zip_path):
     """Runs in your Maya (the player's "Update and restart")."""
-    import importlib
     import maya.cmds as cmds
     import maya.api.OpenMaya as om
     import bgcache
@@ -363,6 +362,27 @@ def update_and_restart(zip_path):
             cmds.evalDeferred(lambda: old.shelf_click(**kwargs), lowestPriority=True)
         return False
     _copy_icons(package_dir)
+    return _load_new_and_start(package_dir, kwargs, before, after, backup)
+
+
+def reload_and_restart():
+    """b30: a newer bgcache was installed while this Maya ran the old one
+    (by another Maya, the paste, a terminal): stop, load the installed one
+    and start again on the same shot. The player's Restart bgcache."""
+    import bgcache
+    old = sys.modules.get("bgcache.controller")
+    package_dir = os.path.dirname(os.path.abspath(bgcache.__file__))
+    kwargs = dict(getattr(old, "_start_kwargs", None) or {})
+    if old is not None and hasattr(old, "unload"):
+        old.unload()                           # stops bgcache (asks about drawings first): the player closes
+    return _load_new_and_start(package_dir, kwargs, bgcache.__version__, _version_of(package_dir), None)
+
+
+def _load_new_and_start(package_dir, kwargs, before, after, backup):
+    """Forget the loaded bgcache, import the one in package_dir and start it."""
+    import importlib
+    import maya.cmds as cmds
+    import maya.api.OpenMaya as om
     _forget_loaded_code()
     # Python remembers each folder's contents; it may have looked while the
     # old copy was moved aside (b13 -> b14 at the studio: "No module named
@@ -382,7 +402,7 @@ def update_and_restart(zip_path):
         except Exception:  # no UI (batch Maya): the warning above is enough
             pass
         return False
-    print("bgcache: updated %s -> %s (the old copy is in %s). Starting it." % (before, after, backup))
+    print("bgcache: %s -> %s%s. Starting it." % (before, after, " (the old copy is in %s)" % backup if backup else ""))
     om.MGlobal.displayInfo("bgcache updated to %s" % after)
     cmds.evalDeferred(lambda: new.shelf_click(**kwargs), lowestPriority=True)
     return True

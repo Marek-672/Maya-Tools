@@ -118,6 +118,7 @@ def paths(session):
         "cache_lists": os.path.join(session, "cache_lists.json"),     # b22: what Show / Hide did, for the player's lists
         "player_close": os.path.join(session, "player_close.json"),   # b8: your Maya asks the player to close
         "status": os.path.join(session, "status.json"),
+        "installed": os.path.join(session, "installed.json"),         # b30: a newer bgcache was installed
         "logs": log_dir(session),
         "log": os.path.join(log_dir(session), "worker.log"),
         "player_log": os.path.join(log_dir(session), "player.log"),
@@ -244,6 +245,37 @@ def pid_alive(pid):
 # Personal settings shared by the controller and player (~/.bgcache_player.json)
 # --------------------------------------------------------------------------
 PREFS_PATH = os.path.join(os.path.expanduser("~"), ".bgcache_player.json")
+
+# b30: the picture size of the cache, picked in the player (remembered per
+# person). Named the way video players name them. Drawings are kept in their
+# own fixed space (DRAW_SPACE, the old cache size), so they line up whatever
+# the picture size, and old drawings are unchanged.
+PICTURE_SIZES = (("1080p", 1920, 1080, "sharpest zoom"),
+                 ("720p", 1280, 720, ""),
+                 ("540p", 960, 540, "fastest"))
+DEFAULT_PICTURE = "1080p"
+DRAW_SPACE = (960, 540)
+
+
+def picture_size(name):
+    """(width, height) for a picture size name; unknown names: the default."""
+    for n, w, h, _hint in PICTURE_SIZES:
+        if n == name:
+            return w, h
+    return picture_size(DEFAULT_PICTURE) if name != DEFAULT_PICTURE else (1920, 1080)
+
+
+def picture_from_prefs():
+    """(width, height) of the picture size picked in the player (b30)."""
+    return picture_size(load_prefs().get("picture_size"))
+
+
+def picture_name(width, height):
+    """The name for a cache size ("1080p"), or "<h>p" for any other size."""
+    for n, w, h, _hint in PICTURE_SIZES:
+        if (w, h) == (int(width), int(height)):
+            return n
+    return "%dp" % int(height)
 
 
 def load_prefs():

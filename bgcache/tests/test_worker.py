@@ -128,7 +128,7 @@ print("ok: blank frames with hidden window -> window restored, frames re-rendere
 
 # --- Reload scene: reopen in place, keep cameras, new range, everything re-rendered
 opened = []
-w._open = lambda path: opened.append(path)
+w._open = lambda path, state="opening scene": opened.append(path)
 before_versions = dict(w.cams["|sideCam"]["versions"])
 common.post_message(session, {"op": "reload", "scene": "/tmp/scene_copy_3.mb", "start": 1, "end": 12})
 w.step()      # handles the reload (and starts re-rendering)
@@ -167,7 +167,7 @@ print("ok: profile's switch_off_in_background: called when its script job runs, 
 before = getattr(w, "reloads", 0)
 assert before >= 1                                   # the Reload scene check above counted
 os.makedirs(os.path.dirname(w.p["status"]), exist_ok=True)   # an earlier check removed the session folder
-w._open = lambda scene: None
+w._open = lambda scene, state="opening scene": None
 w.reload({"op": "reload", "scene": "/x/scene_copy_2.mb", "start": w.first, "end": w.last})
 w._status_key = None; w.write_status()
 assert json.load(open(w.p["status"]))["reloads"] == before + 1

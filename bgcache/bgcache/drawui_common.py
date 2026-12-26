@@ -19,6 +19,8 @@ Qt = QtCore.Qt
 ORANGE = QtGui.QColor(224, 138, 69)
 DRAW_STYLE = """
 QWidget#drawStrip { background: #1e1e1e; border-left: 1px solid #333; }
+QScrollArea#drawScroll { background: #1e1e1e; border: none; }
+QWidget#drawStripInner { background: #1e1e1e; }
 QLabel#head { color: #9a9a9a; font-size: 11px; }
 QLabel#hint { color: #a8a8a8; font-size: 11px; background: #262626; border-radius: 3px; padding: 6px; }
 QToolButton#swatch { background: transparent; border: none; padding: 0; }
@@ -49,6 +51,13 @@ QLabel#unsaved { color: #f5c27a; font-size: 11px; }
 QSpinBox { background: #262626; color: #e6e6e6; border: 1px solid #4a4a4a; border-radius: 3px; font-size: 12px; }
 QSlider::groove:horizontal { height: 4px; background: #444; border-radius: 2px; }
 QSlider::handle:horizontal { background: #9ec3e6; width: 12px; margin: -5px 0; border-radius: 6px; }
+QLabel#shotHead { color: #c9cbd0; font-size: 11px; font-weight: bold; }
+QToolButton#sectionHead { background: #262626; border: 1px solid #333; color: #b8b8b8; font-size: 11px;
+                          text-align: left; padding: 3px 6px; }
+QToolButton#sectionHead:checked { background: #262626; border-color: #333; color: #b8b8b8; }
+QToolButton#versionButton { background: #1d1e22; border: 1px solid #4a4d55; color: #d8d9dc; font-size: 11px;
+                            padding: 1px 6px; }
+QToolButton#versionButton[old="true"] { background: #6b4a12; border-color: #c08a3a; color: #fbe3b5; }
 """
 
 

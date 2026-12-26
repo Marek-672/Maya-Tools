@@ -6,7 +6,7 @@ TESTS = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(TESTS, "test_drawer.py")).read()
 exec(src.split("# a stroke: canvas points map")[0])   # Drawer d on sq050_0472, camera "camera", user artist
 
-sam = drawing.Drawings(drawing.layers_path(shot_root, "sam", "camera"), (960, 540), owner="sam")
+sam = drawing.Drawings(drawing.layers_path(shot_root, "sam"), (960, 540), owner="sam")
 sam.add_stroke(1150, {"c": "#e85d4a", "w": 4.0, "p": [[10, 10, 1.0], [20, 20, 1.0]]}); sam.save()
 d._checks = d.NEW_PEOPLE_EVERY - 1
 assert d.check_updates()
@@ -44,7 +44,7 @@ class FakePlayer(object):
         s.p = {"player_close": os.path.join(root, "close.json")}
         s._close_ts = 0
         s.closed = False
-        s.drawer = types.SimpleNamespace(unsaved=lambda: ["camera"] if unsaved else [],
+        s.drawer = types.SimpleNamespace(unsaved=lambda: ["shot"] if unsaved else [],
                                          ask_to_save=lambda parent, doing, cancel=True: asked.append((doing, cancel)) or True)
     def showNormal(s): pass
     def raise_(s): pass

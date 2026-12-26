@@ -10,5 +10,5 @@ bgcache: install
 
 That's the only file to use: the "module" folder is what it installs.
 It installs for every Maya 2024+ on this computer, in your own Maya folder.
-Later updates: in the player, Help > Check for updates. Drag the file in
+Later updates: in the player, bgcache > Check for updates. Drag the file in
 again to update by hand or to uninstall. Nothing else on your computer changes.

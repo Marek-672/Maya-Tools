@@ -39,6 +39,12 @@ QMenu::item:disabled { color: #8a8d93; }
 QToolButton:disabled { color: #6a6a6a; }
 QToolButton::menu-indicator { image: none; }
 QToolButton#drawButton:checked { background: #b8662a; border-color: #e08a45; color: #fff4e8; font-weight: bold; }
+QToolButton#drawButton { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QToolButton#drawEye { border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 3px 5px; }
+QToolButton#drawEye:checked { background: #3d6a8f; border-color: #8fc0e8; }
+QPushButton#newsBadge { background: #e5352b; color: #ffffff; border: 2px solid #232323; border-radius: 10px;
+                        font-size: 11px; font-weight: bold; padding: 0 3px; min-height: 0; }
+QPushButton#newsBadge:hover { background: #f2483e; }
 QToolButton#refreshButton[stale="true"] { background: #5a3a1c; border-color: #f0a868; color: #ffffff; font-weight: bold; }
 QToolButton#cacheListButton { background: #5a3a1c; border-color: #f0a868; color: #ffffff; padding: 3px 6px; }
 QLabel#refreshNote { color: #f5c99a; font-size: 12px; padding: 0 6px; }

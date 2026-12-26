@@ -63,6 +63,21 @@ with mock.patch.object(controller.scene, "viewport_display", lambda: {}):
 assert common.take_messages(c.session) == [] and c.cfg["display"]["wireframeOnShaded"]   # b21: and nothing to send
 print("ok: Refresh re-reads your viewport's display settings (wireframe on shaded, x-ray...) and sends them")
 
+# --- b33: deleting the last image plane is sent too (home torture test, 2026-12-09)
+card = [{"name": "card1", "camera": None, "free": True, "parent": None, "attrs": {"imageName": "c.png"}}]
+with mock.patch.object(controller.scene, "image_planes", lambda: list(card)):
+    c.refresh_display()
+msg = common.take_messages(c.session)[-1]
+assert [p["name"] for p in msg["image_planes"]] == ["card1"]
+with mock.patch.object(controller.scene, "image_planes", lambda: []):
+    c.refresh_display()
+msgs = common.take_messages(c.session)
+assert msgs and msgs[-1]["image_planes"] == [], msgs
+with mock.patch.object(controller.scene, "image_planes", lambda: []):
+    c.refresh_display()
+assert common.take_messages(c.session) == []
+print("ok: Refresh sends a new image plane, and deleting the last one (nothing left) is sent as well")
+
 # --- Reload scene
 with mock.patch.object(controller.scene, "list_cameras", lambda: [{"name": "|cam", "label": "cam"}]), \
      mock.patch.object(controller.scene, "find_audio", lambda: None), \

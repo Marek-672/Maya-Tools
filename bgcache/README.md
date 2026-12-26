@@ -69,7 +69,7 @@ The user guide is [bgcache/README.md](bgcache/README.md).
 
 ## Reporting a problem
 
-In the player, **Help > Report a problem**: write what happened (and an email
+In the player, **bgcache > Report a problem**: write what happened (and an email
 if you'd like an answer), then **Send**. It goes straight to me, with your
 versions and system, the session's logs and the newest Self-test (**Help >
 Self-test** first makes it more useful). You see the list before anything is

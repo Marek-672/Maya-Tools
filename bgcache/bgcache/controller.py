@@ -121,7 +121,7 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
         return self.session is not None
 
     # ---------------------------------------------------------------- start
-    def start(self, width=960, height=540, chunk=12, quality=85,
+    def start(self, width=None, height=None, chunk=12, quality=85,
               switch_off_tools=True, hide_background=True,
               skip_in_background=None, skip_user_setup=False,
               light_background=True, trace=True, refresh_background_prefs=False,
@@ -131,9 +131,8 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
         If the scene has unsaved changes (or is read-only), a private copy is
         exported for the background Maya; your own file is never saved.
 
-        switch_off_tools: switch off the pipeline profile's
-            switch_off_in_background tools inside the background Maya.
-            (stop_rig_callbacks: the old name for it.)
+        switch_off_tools: switch off the profile's switch_off_in_background tools there (old name: stop_rig_callbacks).
+        width / height: the cache's picture size; default: the one picked in the player (b30).
         hide_background: minimize the background Maya's windows.
         skip_in_background: tools left out of the background Maya (matched
             against its module/script/plug-in paths). Default: the pipeline
@@ -151,6 +150,7 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
             cmds.warning("bgcache is already running.")
             return
         check_undo()
+        width, height = (width, height) if width and height else common.picture_from_prefs()   # b30
         if stop_rig_callbacks is not None:
             switch_off_tools = stop_rig_callbacks
         if skip_in_background is None:
@@ -238,8 +238,7 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
         # just the playback range; your playback range becomes the focus.
         shot = scene.shot_range(original_scene)
         first, last = shot["start"], shot["end"]
-        print("bgcache: shot %d-%d (%s), your playback range %d-%d"
-              % (shot["cut"][0], shot["cut"][1], shot["from"], shot["maya"][0], shot["maya"][1]))
+        print("bgcache: " + scene.range_text(shot))
 
         cfg = {
             "session": self.session, "scene": scene_file,
@@ -248,6 +247,7 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
             "display": display, "display_from": scene.DISPLAY_SOURCE,
             "start": first, "end": last, "fps": scene.scene_fps(),
             "cut": shot["cut"], "range_from": shot["from"], "maya_range": shot["maya"],
+            "cut_file": shot.get("file") or "", "studio_cut": shot.get("studio"),
             "focus": shot["maya"] if shot["maya"] != [first, last] else None,
             "width": int(width), "height": int(height), "chunk": int(chunk),
             "quality": int(quality),
@@ -273,7 +273,7 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
             "plugins": scene.scene_plugins() if light_background else [],
             "viewport_renderer": renderer,
             "controller_pid": os.getpid(),
-            "launched_at": time.time(), "rev": 1,
+            "launched_at": time.time(), "rev": 1, "maya_version": __version__,
             "usual_startup": self._usual_startup(original_scene),
             "hotkeys": scene._maya_hotkeys(),
             "user": getpass.getuser(),
@@ -486,9 +486,14 @@ class Controller(RefreshMixin, GpuRescueMixin, EditsMixin, SyncMixin, RefPlaneMi
             try:
                 cmd = base + ["-c", PLAYER_BOOT, self.session, str(os.getpid())]
                 log = open(common.paths(self.session)["player_log"], "a")
-                self.player_proc = subprocess.Popen(cmd, env=self._env(), stdout=log,
+                env = self._env()
+                scale, dpr = scene.maya_ui_scale()
+                extra = scene.player_scale_env(env, scale, dpr)        # b29: Maya's interface scaling
+                self.trace("player-scale", "maya %.2f, screen %.2f, player x%.2f" % (scale, dpr, extra))
+                self.player_proc = subprocess.Popen(cmd, env=env, stdout=log,
                                                     stderr=subprocess.STDOUT, **common.hidden_console())
-                print("bgcache: player running in its own process (%s)" % base[0])
+                print("bgcache: player running in its own process (%s)%s" % (
+                    base[0], "" if extra == 1.0 else ", sized x%.2f to match Maya's interface scaling" % extra))
                 return
             except Exception as error:
                 cmds.warning("bgcache: mayapy player failed (%s), using in-Maya player" % error)

@@ -27,7 +27,8 @@ def structure():
     layers, channels = scene.anim_layer_counts()             # b25
     return {"references": refs, "constraints": count(type="constraint"),
             "deformers": count(type="geometryFilter"), "objects": count(dag=True),
-            "anim_layers": layers, "anim_layer_channels": channels}
+            "anim_layers": layers, "anim_layer_channels": channels,
+            "cameras": sorted(c["name"] for c in scene.list_cameras())}        # b30: a renamed camera
 
 
 class SceneWatchMixin(object):
@@ -55,8 +56,65 @@ class SceneWatchMixin(object):
                 lambda *args: self._scene_changed("anim-layer"), "animLayer"))
         except Exception as error:
             scene._ignored(error)
+        self._watch_camera_names()
+        self._watch_skin_weights()
         self._refresh_baseline()
         self._write_refresh_note()
+
+    def _watch_camera_names(self):
+        """b30: renaming a camera shows the orange note (the background Maya's
+        copy has the old name, so Refresh asks to reload)."""
+        try:
+            cams = scene.list_cameras()
+        except Exception as error:
+            scene._ignored(error)
+            return
+        for cam in cams:
+            try:
+                sel = om.MSelectionList()
+                sel.add(cam["name"])
+                self.structure_cb_ids.append(om.MNodeMessage.addNameChangedCallback(
+                    sel.getDependNode(0), lambda *args: self._scene_changed("camera-renamed")))
+            except Exception as error:
+                scene._ignored(error)
+
+    def _watch_skin_weights(self):
+        """b33: repainting skin weights shows the orange note, and Refresh
+        offers Reload scene (the background Maya's copy has the old weights).
+        One callback per skinCluster, all removed at the first weight change,
+        so painting costs nothing after that; back on after the next reload."""
+        self._skin_cb_ids = []
+        try:
+            nodes = cmds.ls(type="skinCluster") or []
+        except Exception as error:
+            scene._ignored(error)
+            nodes = []
+        for node in nodes:
+            try:
+                sel = om.MSelectionList()
+                sel.add(node)
+                cb = om.MNodeMessage.addAttributeChangedCallback(sel.getDependNode(0), self._on_skin_change)
+            except Exception as error:
+                scene._ignored(error)
+                continue
+            self._skin_cb_ids.append(cb)
+            self.structure_cb_ids.append(cb)
+
+    def _on_skin_change(self, msg, plug, *args):
+        if not self._skin_cb_ids or not msg & om.MNodeMessage.kAttributeSet or "weightList" not in plug.name():
+            return
+        ids, self._skin_cb_ids = self._skin_cb_ids, []
+
+        def stop():
+            for cb in ids:
+                try:
+                    om.MMessage.removeCallback(cb)
+                except Exception as error:
+                    scene._ignored(error)
+            self.structure_cb_ids = [c for c in self.structure_cb_ids if c not in ids]
+        import maya.utils
+        maya.utils.executeDeferred(stop)           # never remove a callback from inside itself
+        self._scene_changed("skin-weights")
 
     def _refresh_baseline(self):
         """What the background Maya has just been given (Start, Reload scene):
@@ -67,6 +125,7 @@ class SceneWatchMixin(object):
                 sent[plug] = value
             sent["_image_planes"] = scene.image_planes()
             sent["_anim_layers"] = scene.anim_layer_values()        # b25: mute / solo / weight are followed
+            sent["_layer_members"] = scene.display_layer_members()   # b31: who's in each display layer
         except Exception as error:
             scene._ignored(error)
         self._refresh_sent = sent
@@ -109,10 +168,13 @@ class SceneWatchMixin(object):
     def changed_structure(self):
         """Refresh: what the scene has that the background Maya's copy doesn't ([] if nothing)."""
         try:
-            return refreshing.structure_changes(getattr(self, "_structure", None), structure())
+            changes = refreshing.structure_changes(getattr(self, "_structure", None), structure())
         except Exception as error:
             scene._ignored(error)
-            return []
+            changes = []
+        if "skin-weights" in getattr(self, "_scene_events", []):        # b33
+            changes.append("skin weights repainted")
+        return changes
 
     def unkeyed_changes(self):
         """Refresh: [[plug, value]] of the unkeyed values that changed on what

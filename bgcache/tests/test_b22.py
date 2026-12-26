@@ -18,7 +18,7 @@ from bgcache import update, profile                       # noqa: E402
 p = _source.source("player")
 assert "check_for_update(quiet=True)" not in p and "singleShot(4000, lambda: self.check_for_update" not in p
 assert "b_update" not in p and "updateButton" not in p and "def offer_update" not in p
-assert 'help_menu.addAction("Check for updates", self.check_for_update)' in p
+assert 'app_menu.addAction("Check for updates", self.check_for_update)' in p and "self.b_help = self.b_app" in p
 assert "self._update_item.setVisible(bool(self._update_source()))" in p
 print("ok: nothing checks for updates by itself, and there's no orange Update button")
 assert '"Latest: %s (you have %s)"' in p and '"You have the latest (%s)"' in p

@@ -52,7 +52,7 @@ player = types.SimpleNamespace(
     update_draw_buttons=lambda: None, send_cmd=lambda *a, **k: None)
 player.current_live_frame = lambda: player.frame
 d = drawui.Drawer(player)
-assert d.cam() == "camera" and d.mine_now().path == os.path.join(shot_root, "artist", "drawings", "camera", "layers.json")
+assert d.cam() == "shot" and d.mine_now().path == os.path.join(shot_root, "artist", "drawings", "shot", "layers.json")
 
 # a stroke: canvas points map to frame pixels (picture shown at half size, offset 100,50)
 assert d.press(Pt(100 + 50, 50 + 25))
@@ -62,7 +62,7 @@ mine = d.mine_now()
 st = mine.active_layer()["frames"]["1142"][0]
 assert st["p"][0][:2] == [100.0, 50.0] and st["w"] == 6.0 and st["c"] == drawing.COLORS[1]
 # 0.9.0b3: nothing is shared until Save; a private recovery copy follows the change
-assert not os.path.isfile(mine.path) and mine.dirty and d.unsaved() == ["camera"]
+assert not os.path.isfile(mine.path) and mine.dirty and d.unsaved() == ["shot"]
 d.write_recovery()                           # (the recovery timer, a moment after the change)
 assert os.path.isfile(mine.recovery_path()) and mine.recovery_path().startswith(os.path.expanduser("~"))
 assert d.save_now() and os.path.isfile(mine.path) and not mine.dirty and not os.path.isfile(mine.recovery_path())
@@ -94,7 +94,7 @@ player.frame = 1142
 print("ok: no drawing on locked layers or off your shot")
 
 # another person, linked
-other = drawing.Drawings(drawing.layers_path(shot_root, "colleague", "camera"), (960, 540), owner="colleague")
+other = drawing.Drawings(drawing.layers_path(shot_root, "colleague"), (960, 540), owner="colleague")
 other.add_stroke(1200, {"c": "#e85d4a", "w": 4.0, "p": [[10, 10, 1.0], [20, 20, 1.0]]}); other.save()
 assert [p["user"] for p in d.find_people()] == ["colleague"]
 d.set_linked("colleague", True)
@@ -104,7 +104,7 @@ assert 1200 in d.ticks() and 1142 in d.ticks()
 assert d.row_value("p:colleague:l1", "locked") is True              # imports are always locked
 d.set_row("p:colleague:l1", opacity=0.6)
 assert d.row_value("p:colleague:l1", "opacity") == 0.6
-entry = player.prefs["drawing_rows"]["sq050_0472|camera"]["people"][0]
+entry = player.prefs["drawing_rows"]["sq050_0472|shot"]["people"][0]
 assert entry["user"] == "colleague" and entry["view"] == {"l1": {"opacity": 0.6}}
 d.set_row("p:colleague:l1", visible=False); assert 1200 not in d.ticks()
 d.set_row("m:l1", opacity=0.5); assert mine.layer("l1")["opacity"] == 0.5
@@ -119,7 +119,7 @@ other.add_stroke(1210, {"c": "#e85d4a", "w": 4.0, "p": [[1, 1, 1.0]]}); other.sa
 assert d.check_updates() and d.person("colleague")["status"] == "update"
 assert 1210 not in d.ticks()                                     # nothing changes until you press Update
 d2 = drawui.Drawer(player)                                       # restart: still the version you accepted
-assert d2.cam() == "camera" and d2.mine_now() is not None
+assert d2.cam() == "shot" and d2.mine_now() is not None
 assert d2.person("colleague")["status"] == "update" and 1210 not in d2.ticks()
 d.update_person("colleague")
 assert 1210 in d.ticks() and d.person("colleague")["status"] == "revert"
@@ -134,7 +134,7 @@ lid = d.duplicate("p:colleague:l1")
 copy_layer = mine.layer(lid)
 assert copy_layer["name"] == "colleague: Layer 1 (copy)" and copy_layer["source"]["user"] == "colleague"
 assert mine.active == lid and "1210" in copy_layer["frames"] and not copy_layer["locked"]
-theirs = drawing.Drawings(drawing.layers_path(shot_root, "colleague", "camera"), (960, 540), read_only=True)
+theirs = drawing.Drawings(drawing.layers_path(shot_root, "colleague"), (960, 540), read_only=True)
 assert [l["name"] for l in theirs.layers] == ["Layer 1"]
 assert d.undo() and mine.layer(lid) is None
 assert d.redo() and mine.layer(lid) is not None
@@ -150,7 +150,7 @@ print("ok: a locked layer blocks undo/redo and delete")
 
 d.remove_row("P:colleague"); assert [r["key"] for r in d.rows()][0] == "me"
 assert not any(k.startswith("P:") for k in [r["key"] for r in d.rows()])
-assert os.path.isfile(drawing.layers_path(shot_root, "colleague", "camera"))
+assert os.path.isfile(drawing.layers_path(shot_root, "colleague"))
 assert not os.path.isfile(d._seen_path("colleague", "camera"))
 print("ok: removing a person leaves their files; your snapshot of them goes")
 
@@ -161,14 +161,14 @@ d.show = True
 print("ok: Blue Pencil placement from the camera's gate; Drawings off hides ticks")
 
 # shot folder not writable -> home folder
-os.chmod(os.path.join(shot_root, "artist", "drawings", "camera"), 0o500)
+os.chmod(os.path.join(shot_root, "artist", "drawings", "shot"), 0o500)
 mine.layers[0]["frames"]["1300"] = [{"c": "#fff", "w": 2, "p": [[0, 0, 1]]}]
 mine.dirty = True
 d.save_now()
 if os.name != "nt" and os.geteuid() != 0:      # Windows: chmod can't make a folder read-only
     assert mine.path.startswith(d.fallback_root) and "home folder" in flashes[-1]
     print("ok: if the shot folder can't be written, drawings go to your home folder (and it says so)")
-os.chmod(os.path.join(shot_root, "artist", "drawings", "camera"), 0o755)
+os.chmod(os.path.join(shot_root, "artist", "drawings", "shot"), 0o755)
 
 # keys
 km = drawui.KeyMap({"actions": {"next_frame": [{"key": ".", "alt": True}], "scrub": [{"key": "k"}]}})
@@ -225,33 +225,21 @@ w = drawui.HeadRow(panel, heads[0]); w2 = drawui.HeadRow(panel, next(h for h in 
 panel.refresh()                                     # builds heading and layer rows without errors
 dup_rows = [r for r in d.rows() if r["kind"] == "person"]
 assert dup_rows and drawui.LayerRow(panel, dup_rows[0])
-# another camera with drawings: noise_camera
+# b35: drawings belong to the shot. Someone still on an older bgcache saved on
+# another camera (noise_camera): it shows on the shot, whatever camera you view
 noise = drawing.Drawings(drawing.layers_path(d.root, "mlopez", "noise_camera"), (960, 540), owner="mlopez")
 noise.add_stroke(1001, {"c": "#fff", "w": 4, "p": [[1, 1, 1], [9, 9, 1]]}); noise.save()
-assert "noise_camera" in drawing.drawn_cameras(d.root)
-player.cfg["cameras"].append({"name": "|Assets|renderCam|noise_camera", "label": "noise_camera"})
-assert panel._camera_named("noise_camera") == "|Assets|renderCam|noise_camera"
-player.checked, player.start, player.end = ["|Assets|renderCam|camera"], 1001, 1010
-player.loaded, player.dirty = {}, {}
-assert panel._camera_state("|Assets|renderCam|noise_camera") == ""          # not cached: offer Cache
-checked = []
-player._set_checked = lambda cam, on: (checked.append(cam), player.checked.append(cam))
-player._label = lambda cam: cam.split("|")[-1]
-panel.cache_camera("|Assets|renderCam|noise_camera")
-assert checked == ["|Assets|renderCam|noise_camera"] and player.view != "|Assets|renderCam|noise_camera"
-player.loaded = {"|Assets|renderCam|noise_camera": {f: 1 for f in range(1001, 1006)}}
-player.dirty = {"|Assets|renderCam|noise_camera": set(range(1006, 1011))}
-assert panel._camera_state("|Assets|renderCam|noise_camera") == "caching 50%"
-player.loaded = {"|Assets|renderCam|noise_camera": {f: 1 for f in range(1001, 1011)}}
-player.dirty = {"|Assets|renderCam|noise_camera": set()}
-assert panel._camera_state("|Assets|renderCam|noise_camera") == "loaded"
-d.set_linked("mlopez", True, "noise_camera")          # tick them before switching
-assert d.is_linked("mlopez", "noise_camera") and not d.is_linked("mlopez")
+assert "mlopez" in [p["user"] for p in d.find_people()]
+d.set_linked("mlopez", True)
+d.set_person_visible("mlopez", True)
+assert 1001 in d.ticks() and d.is_linked("mlopez")
 time.sleep(0.01); noise.add_stroke(1002, {"c": "#fff", "w": 4, "p": [[1, 1, 1]]}); noise.save()
 d.check_updates()
-assert d.person("mlopez", "noise_camera")["status"] == "update"
-panel.fill_import_menu()                                # builds with both cameras without errors
-print("ok: Import lists the other camera: Cache -> caching % -> loaded, ticks work before switching, update shown")
+assert d.person("mlopez")["status"] == "update" and 1002 not in d.ticks()      # not until you take it
+d.update_person("mlopez")
+assert 1002 in d.ticks()
+panel.fill_import_menu()                                # builds without errors
+print("ok: b35: drawings saved on another camera before b35 show on the shot; updates are offered as before")
 
 # permissions follow the folder; every save keeps a version
 mine.save()

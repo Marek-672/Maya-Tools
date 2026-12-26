@@ -83,3 +83,35 @@ class AssetsWorkerMixin(object):
             self.user_vis = {}
         self.user_vis[node] = bool(value)
         return node not in getattr(self, "_cache_hidden", ())
+
+    def set_layer_members(self, layers, values):
+        """b31: bring the display layers in line with your Maya: members
+        added or taken out after Start, new layers made, deleted ones gone.
+        Then the layers' settings (V, template, playback) as yours are now."""
+        made, moved = [], 0
+        for layer, members in layers.items():          # first: take out what isn't there any more
+            if members is None:
+                if cmds.objExists(layer):
+                    cmds.delete(layer)             # its members go back to no layer, as in your Maya
+                continue
+            if not cmds.objExists(layer):
+                cmds.createDisplayLayer(name=layer, empty=True, noRecurse=True)
+                made.append(layer)
+            have = set(cmds.editDisplayLayerMembers(layer, query=True, fullNames=True) or [])
+            gone = [n for n in have if n not in members and cmds.objExists(n)]
+            if gone:
+                cmds.editDisplayLayerMembers("defaultLayer", gone, noRecurse=True)
+                moved += len(gone)
+        for layer, members in layers.items():          # then: put in what's new
+            if members is None or not cmds.objExists(layer):
+                continue
+            have = set(cmds.editDisplayLayerMembers(layer, query=True, fullNames=True) or [])
+            new = [n for n in members if n not in have and cmds.objExists(n)]
+            if new:
+                cmds.editDisplayLayerMembers(layer, new, noRecurse=True)
+                moved += len(new)
+        for plug, value in values:
+            self._set(plug, value)
+        log("display layers followed: %s (%d objects moved%s)" % (
+            ", ".join(sorted(layers)[:5]), moved, ", made " + ", ".join(made) if made else ""))
+

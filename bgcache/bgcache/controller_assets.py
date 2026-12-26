@@ -165,6 +165,35 @@ class AssetsMixin(object):
         self._tell_player(said)
         print("bgcache: " + said)
 
+    def _send_layer_members(self):
+        """b31: something put in (or taken out of) a display layer after
+        Start, a new layer or a deleted one: the background Maya's copy is
+        brought in line, so the layer's V hides the same things there."""
+        sent = getattr(self, "_refresh_sent", None)
+        if sent is None or "_layer_members" not in sent:
+            return
+        before = sent["_layer_members"]
+        try:
+            now = scene.display_layer_members()
+            values = dict((plug, value) for plug, value in scene.display_layer_values())
+        except Exception as error:
+            scene._ignored(error)
+            return
+        changed = dict((layer, members) for layer, members in now.items() if before.get(layer) != members)
+        changed.update((layer, None) for layer in before if layer not in now)        # deleted
+        if not changed:
+            return
+        sent["_layer_members"] = now
+        layer_values = [[plug, value] for plug, value in values.items() if plug.split(".")[0] in changed]
+        for plug, value in layer_values:
+            sent[plug] = value
+        self.trace("layer-members", ",".join(sorted(changed)[:5]))
+        common.post_message(self.session, {"op": "layer_members", "layers": changed, "values": layer_values,
+                                           "ranges": [[self.cfg["start"], self.cfg["end"]]]})
+        said = "From your Maya: display layer %s changed (what's in it). Re-rendering." % ", ".join(sorted(changed)[:3])
+        self._tell_player(said)
+        print("bgcache: " + said)
+
     def _send_shown_hidden(self):
         """From the 150 ms poll, once a second: what you've shown or hidden
         since the last look is sent, and the shot re-renders. Looked at: the
@@ -177,6 +206,7 @@ class AssetsMixin(object):
             return
         self._asset_checked = now
         self._send_anim_layers()
+        self._send_layer_members()
         changed = []
         if getattr(self, "_asset_nodes", None):
             states = self._asset_states()

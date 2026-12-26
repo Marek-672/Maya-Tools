@@ -38,7 +38,7 @@ print("ok: the question says what changed and how long the last reload took (not
 src = lambda name: open(os.path.join(os.path.dirname(TESTS), "bgcache", name)).read()
 p, ps, cr, cs = src("player.py"), src("player_session.py"), src("controller_refresh.py"), src("controller_scene.py")
 assert "self.b_reload" not in p and "self.b_rerender" not in p and '"Push selected"' not in p
-assert 'app_menu.addAction("Reload scene", self.reload_scene)' in p and 'help_menu.addAction("Re-render all"' in p
+assert 'app_menu.addAction("Reload scene", self.reload_scene)' in p and 'app_menu.addAction("Re-render all"' in p
 assert '_tool("Reload scene"' in p and '_tool("Not now"' in p and "QMessageBox" not in p[p.index("_build_reload_question"):][:1600]
 assert "def answer_reload" in ps and "self.reload_question.setVisible(True)" in ps
 assert "self.unkeyed_changes()" in cr and "self.changed_structure()" in cr and "self.reload_scene()" not in cr[:cr.index("def reload_scene")]

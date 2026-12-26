@@ -4,7 +4,8 @@ Reads the scene's sound file (WAV or AIFF), lines it up with the playback
 range using the audio node's offset / sourceStart / sourceEnd, and plays it.
 
 Backends, tried in order:
-    Qt multimedia (QAudioOutput on PySide2, QAudioSink on PySide6)
+    Qt multimedia (QAudioOutput on PySide2, QAudioSink on PySide6); the sound
+        is converted to whatever rate / channels / sample format the device takes
     paplay / aplay as a subprocess (if Qt multimedia isn't available)
 
 No Maya imports. The player restarts the sound on every play, scrub and loop,
@@ -168,18 +169,61 @@ def read_file(path):
 
 
 def convert_channels(pcm, src, dst):
-    """Mono <-> stereo for 16-bit PCM."""
+    """16-bit PCM from 1 or 2 channels to `dst` channels. Mono goes to the
+    first two channels (left and right); extra channels of a surround / HDMI
+    device (5.1, 7.1) get silence."""
     if src == dst:
         return pcm
-    if src == 1 and dst == 2:
-        out = bytearray(len(pcm) * 2)
-        out[0::4], out[1::4], out[2::4], out[3::4] = pcm[0::2], pcm[1::2], pcm[0::2], pcm[1::2]
-        return bytes(out)
     if src == 2 and dst == 1:
         out = bytearray(len(pcm) // 2)
         out[0::2], out[1::2] = pcm[0::4], pcm[1::4]
         return bytes(out)
-    raise ValueError("can't convert %d to %d channels" % (src, dst))
+    if src not in (1, 2) or dst < 2:
+        raise ValueError("can't convert %d to %d channels" % (src, dst))
+    frames = len(pcm) // (2 * src)
+    block = 2 * dst
+    out = bytearray(frames * block)
+    left = (pcm[0::2 * src], pcm[1::2 * src])
+    right = left if src == 1 else (pcm[2::4], pcm[3::4])
+    out[0::block], out[1::block] = left
+    out[2::block], out[3::block] = right
+    return bytes(out)
+
+
+# Sample formats a device may insist on. Windows (WASAPI, shared mode) often
+# only takes its own mix format exactly: usually 32-bit float.
+SAMPLE_BYTES = {"Int16": 2, "Int32": 4, "Float": 4, "UInt8": 1}
+
+
+def to_sample_format(pcm, kind):
+    """16-bit PCM -> the same sound as Int16 / Int32 / Float (32-bit) / UInt8."""
+    if kind == "Int16" or not pcm:
+        return pcm
+    try:
+        import numpy as np
+        s = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2")
+        if kind == "Int32":
+            return (s.astype("<i4") << 16).tobytes()
+        if kind == "Float":
+            return (s.astype("<f4") / 32768.0).astype("<f4").tobytes()
+        if kind == "UInt8":
+            return ((s.astype(np.int32) >> 8) + 128).astype(np.uint8).tobytes()
+    except ImportError:
+        s = array.array("h", pcm[:len(pcm) // 2 * 2])
+        if sys.byteorder == "big":
+            s.byteswap()
+        if kind == "Int32":
+            out = array.array("i", (v << 16 for v in s))
+        elif kind == "Float":
+            out = array.array("f", (v / 32768.0 for v in s))
+        elif kind == "UInt8":
+            return bytes((v >> 8) + 128 for v in s)
+        else:
+            raise ValueError("sample format %r not supported" % kind)
+        if sys.byteorder == "big":
+            out.byteswap()
+        return out.tobytes()
+    raise ValueError("sample format %r not supported" % kind)
 
 
 def fit(pcm, frames, fps, rate, channels):
@@ -289,75 +333,123 @@ def resample(pcm, channels, src_rate, dst_rate):
 class _QtBackend(object):
     """Qt audio. If the output device won't take the sound as it is, the
     sound is converted here: to the device's sample rate (many Windows
-    devices run at a fixed 48000 Hz) and/or from mono to stereo (headsets
-    that only take stereo); positions stay in the sound's own format."""
+    devices run at a fixed 48000 Hz), from mono to stereo (headsets that only
+    take stereo) and, as a last try, to the device's own format exactly
+    (Windows often only takes its mix format: 32-bit float, sometimes 6 or 8
+    channels). Positions stay in the sound's own format."""
 
     def __init__(self, pcm, channels, rate):
         self.in_rate = self.out_rate = rate
         self.in_ch = self.out_ch = channels
-        other = 2 if channels == 1 else 1
+        self.out_kind = "Int16"
         if QT6:
-            from PySide6 import QtMultimedia as qm
-            device = qm.QMediaDevices.defaultAudioOutput()
-            if device.isNull():
-                raise RuntimeError("no default output device")
-
-            def fmt_at(r, ch):
-                fmt = qm.QAudioFormat()
-                fmt.setSampleRate(r)
-                fmt.setChannelCount(ch)
-                fmt.setSampleFormat(qm.QAudioFormat.Int16)
-                return fmt
-            alt = device.preferredFormat().sampleRate() or rate
-            fmt = None
-            for r, ch in ((rate, channels), (rate, other), (alt, channels), (alt, other)):
-                if device.isFormatSupported(fmt_at(r, ch)):
-                    fmt, self.out_rate, self.out_ch = fmt_at(r, ch), r, ch
-                    break
-            if fmt is None:
-                raise RuntimeError("default output device doesn't accept %d Hz/%d ch" % (rate, channels))
-            self.out = qm.QAudioSink(device, fmt)
-            self.name = "Qt (%s)" % device.description()
+            self._open_qt6(channels, rate)
         else:
-            from PySide2 import QtMultimedia as qm
-
-            def fmt_at(r, ch):
-                fmt = qm.QAudioFormat()
-                fmt.setSampleRate(r)
-                fmt.setChannelCount(ch)
-                fmt.setSampleSize(16)
-                fmt.setCodec("audio/pcm")
-                fmt.setByteOrder(qm.QAudioFormat.LittleEndian)
-                fmt.setSampleType(qm.QAudioFormat.SignedInt)
-                return fmt
-            device = qm.QAudioDeviceInfo.defaultOutputDevice()
-            if device.isNull():
-                raise RuntimeError("no default output device")
-            alt = device.nearestFormat(fmt_at(rate, channels)).sampleRate() or rate
-            fmt = None
-            for r, ch in ((rate, channels), (rate, other), (alt, channels), (alt, other)):
-                if device.isFormatSupported(fmt_at(r, ch)):
-                    fmt, self.out_rate, self.out_ch = fmt_at(r, ch), r, ch
-                    break
-            if fmt is None:
-                raise RuntimeError("default output device doesn't accept %d Hz/%d ch" % (rate, channels))
-            self.out = qm.QAudioOutput(device, fmt)
-            self.name = "Qt (%s)" % device.deviceName()
+            self._open_qt5(channels, rate)
         self.buffer = QtCore.QBuffer()
         self.scrub_buffer = QtCore.QBuffer()
         self.block = 2 * channels                 # bytes per sample frame, the sound's own
-        self.out_block = 2 * self.out_ch          # the same in what the device gets
+        self.out_block = SAMPLE_BYTES[self.out_kind] * self.out_ch   # the same in what the device gets
         self.rate = rate
         if self.out_rate != rate:
             self.name += ", converted %d -> %d Hz" % (rate, self.out_rate)
         if self.out_ch != channels:
-            self.name += ", %s -> %s" % ("mono" if channels == 1 else "stereo",
-                                          "stereo" if self.out_ch == 2 else "mono")
+            self.name += ", %s -> %s" % (_ch_name(channels), _ch_name(self.out_ch))
+        if self.out_kind != "Int16":
+            self.name += ", as %s" % _KIND_WORDS[self.out_kind]
         self.set_data(pcm)
+
+    def _open_qt6(self, channels, rate):
+        other = 2 if channels == 1 else 1
+        from PySide6 import QtMultimedia as qm
+        device = qm.QMediaDevices.defaultAudioOutput()
+        if device.isNull():
+            raise RuntimeError("no default output device")
+        kinds = {}
+        for kind in SAMPLE_BYTES:
+            value = getattr(qm.QAudioFormat, kind, None)
+            if value is not None:
+                kinds[kind] = value
+
+        def fmt_at(r, ch, kind="Int16"):
+            fmt = qm.QAudioFormat()
+            fmt.setSampleRate(r)
+            fmt.setChannelCount(ch)
+            fmt.setSampleFormat(kinds[kind])
+            return fmt
+        pref = device.preferredFormat()
+        alt = pref.sampleRate() or rate
+        tries = [(rate, channels, "Int16"), (rate, other, "Int16"),
+                 (alt, channels, "Int16"), (alt, other, "Int16")]
+        try:   # the device's own format, exactly (rate, channels, sample format)
+            own = (pref.sampleRate(), pref.channelCount(), _kind_name(pref.sampleFormat(), kinds))
+        except Exception:   # an older Qt without these: just skip this try
+            own = (alt, 0, "unknown")
+        pref_desc = _describe(*own)
+        own_ok = own[2] in kinds and own[1] > 0 and own[0] > 0
+        if own_ok and own not in tries:
+            tries.append(own)
+        fmt = None
+        for r, ch, kind in tries:
+            if device.isFormatSupported(fmt_at(r, ch, kind)):
+                fmt, self.out_rate, self.out_ch, self.out_kind = fmt_at(r, ch, kind), r, ch, kind
+                break
+        if fmt is None and own_ok:
+            # The device's own preferred format even when Qt says no to it:
+            # on Windows that question can be answered wrongly, and the
+            # preferred (mix) format is the one the device always plays.
+            r, ch, kind = own
+            fmt, self.out_rate, self.out_ch, self.out_kind = fmt_at(r, ch, kind), r, ch, kind
+            log("device said no to every format; using its own: %s" % pref_desc)
+        if fmt is None:
+            raise RuntimeError("default output device doesn't accept %d Hz/%d ch (it prefers %s)"
+                               % (rate, channels, pref_desc))
+        self.out = qm.QAudioSink(device, fmt)
+        self.name = "Qt (%s)" % device.description()
+
+    def _open_qt5(self, channels, rate):
+        other = 2 if channels == 1 else 1
+        from PySide2 import QtMultimedia as qm
+
+        def fmt_at(r, ch, kind="Int16"):
+            fmt = qm.QAudioFormat()
+            fmt.setSampleRate(r)
+            fmt.setChannelCount(ch)
+            fmt.setSampleSize(SAMPLE_BYTES[kind] * 8)
+            fmt.setCodec("audio/pcm")
+            fmt.setByteOrder(qm.QAudioFormat.LittleEndian)
+            fmt.setSampleType({"Int16": qm.QAudioFormat.SignedInt,
+                               "Int32": qm.QAudioFormat.SignedInt,
+                               "Float": qm.QAudioFormat.Float,
+                               "UInt8": qm.QAudioFormat.UnSignedInt}[kind])
+            return fmt
+        device = qm.QAudioDeviceInfo.defaultOutputDevice()
+        if device.isNull():
+            raise RuntimeError("no default output device")
+        near = device.nearestFormat(fmt_at(rate, channels))
+        alt = near.sampleRate() or rate
+        tries = [(rate, channels, "Int16"), (rate, other, "Int16"),
+                 (alt, channels, "Int16"), (alt, other, "Int16")]
+        pref = device.preferredFormat()
+        pref_kind = _qt5_kind(pref, qm)
+        if pref_kind and pref.channelCount() > 0 and pref.sampleRate() > 0:
+            tries.append((pref.sampleRate(), pref.channelCount(), pref_kind))
+        fmt = None
+        for r, ch, kind in tries:
+            if device.isFormatSupported(fmt_at(r, ch, kind)):
+                fmt, self.out_rate, self.out_ch, self.out_kind = fmt_at(r, ch, kind), r, ch, kind
+                break
+        if fmt is None:
+            raise RuntimeError("default output device doesn't accept %d Hz/%d ch (it prefers %s)"
+                               % (rate, channels, _describe(pref.sampleRate(), pref.channelCount(),
+                                                            pref_kind or "unknown")))
+        self.out = qm.QAudioOutput(device, fmt)
+        self.name = "Qt (%s)" % device.deviceName()
 
     def _convert(self, data):
         data = convert_channels(data, self.in_ch, self.out_ch) if self.out_ch != self.in_ch else data
-        return resample(data, self.out_ch, self.in_rate, self.out_rate)
+        data = resample(data, self.out_ch, self.in_rate, self.out_rate)
+        return to_sample_format(data, self.out_kind)
 
     def play_data(self, data):
         self.out.stop()
@@ -385,6 +477,35 @@ class _QtBackend(object):
 
     def stop(self):
         self.out.stop()
+
+
+_KIND_WORDS = {"Int16": "16-bit", "Int32": "32-bit", "Float": "32-bit float", "UInt8": "8-bit"}
+
+
+def _ch_name(n):
+    return {1: "mono", 2: "stereo"}.get(n, "%d ch" % n)
+
+
+def _kind_name(value, kinds):
+    for kind, v in kinds.items():
+        if v == value:
+            return kind
+    return "unknown"
+
+
+def _qt5_kind(fmt, qm):
+    size, kind = fmt.sampleSize(), fmt.sampleType()
+    if kind == qm.QAudioFormat.Float and size == 32:
+        return "Float"
+    if kind == qm.QAudioFormat.SignedInt and size in (16, 32):
+        return "Int%d" % size
+    if kind == qm.QAudioFormat.UnSignedInt and size == 8:
+        return "UInt8"
+    return None
+
+
+def _describe(rate, channels, kind):
+    return "%s Hz/%s ch/%s" % (rate, channels, _KIND_WORDS.get(kind, kind))
 
 
 class _PipeBackend(object):

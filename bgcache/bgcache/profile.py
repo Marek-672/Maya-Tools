@@ -108,14 +108,14 @@ DEFAULT = {
     # (hidden in the background Maya only). Unset: no plug-in shapes of the
     # environment kinds (USD, gpuCache) are drawn, as before.
     "cache_assets": {},
-    # Updates, only when the artist asks (Help > Check for updates):
+    # Updates, only when the artist asks (bgcache > Check for updates):
     # releases_folder: a studio folder of release zips (bgcache_<version>.zip),
     # or a list of folders tried in order; when set, the only place looked at.
     # github_releases: the GitHub repository whose bgcache releases are
     # checked otherwise (the check's only network use). Empty: no check.
     "releases_folder": "",
     "github_releases": "Marek-672/Maya-Tools",
-    # Help > Report a problem (0.9.0b3):
+    # bgcache > Report a problem (0.9.0b3):
     # reports_url: a Google Apps Script web app that files reports in a
     # Drive folder (tools/reports_receiver.gs). The default sends them to
     # bgcache's author; a studio sets "" (Save only) or its own.
@@ -150,6 +150,9 @@ DEFAULT = {
     # scene's path (so a scene of another shot opened in the same Maya
     # doesn't get the wrong length). Empty: Maya's outer range is the shot.
     "shot_range_env": {},
+    # b36: published files holding the shot's editorial length (OpenTimelineIO),
+    # newest version first: patterns with {shot_folder} / {shot}, * allowed
+    "cut_files": [],
     "reports_url": "https://script.google.com/macros/s/AKfycbxvqrA4Uwsksy4NeuO1zhbzazfk0KgRdL62mumHj9aZ39GCbVAaBL2X_GNUxHNkDbA9/exec",
     "reports_folder": "",
 }
