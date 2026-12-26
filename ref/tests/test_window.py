@@ -1,9 +1,13 @@
 """Runs the real MKReference window (PySide2 or PySide6) on a stand-in Maya and a made-up movie."""
+import faulthandler
 import os
 import sys
 import tempfile
 import time
 
+faulthandler.enable()
+for out in (sys.stdout, sys.stderr):
+    out.reconfigure(encoding="utf-8", line_buffering=True)
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp(prefix="ref_test_")
 os.environ["HOME"] = os.environ["USERPROFILE"] = TMP
@@ -176,4 +180,5 @@ def main():
 if __name__ == "__main__":
     e = main()
     print("\n%d problem(s)" % len(e))
+    sys.stdout.flush()
     os._exit(1 if e else 0)
