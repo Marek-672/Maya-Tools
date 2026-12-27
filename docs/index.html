@@ -64,6 +64,7 @@ h1 .hot { color: var(--orange); }
 .lede { font-size: var(--step-1); line-height: 1.5; max-width: 38ch; margin: 0; }
 .lede em { font-style: normal; color: var(--orange); }
 .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; align-items: center; }
+[hidden] { display: none !important; }
 .btn { display: inline-flex; align-items: center; gap: 8px; font: 600 var(--step-0)/1 var(--body); padding: 14px 20px; border-radius: 4px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--panel-2); transition: transform .15s, box-shadow .15s, background .15s; }
 .btn:hover { transform: translateY(-2px); }
 .btn.primary { background: var(--orange); border-color: var(--orange); color: #1a1006; box-shadow: 0 8px 24px -8px var(--orange); }
@@ -433,7 +434,7 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wr
         <h2>Like it? Buy me a coffee.</h2>
         <p>BGCache is free and always will be. If it saves you a few playblasts a day, a coffee is a lovely way to say thanks, and it goes straight back into the tools.</p>
         <ul class="goes" aria-label="What a coffee goes toward">
-          <li>Bug fixes and updates</li><li>Features you ask for</li><li>Shot Transfer</li><li>Reference Editor</li>
+          <li>Bug fixes and updates</li><li>Features you ask for</li><li>Shot Transfer</li><li>MKReference</li>
         </ul>
         <div class="cta" style="margin-top:22px">
           <a class="btn primary big" data-donate href="https://ko-fi.com/marekkochout"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 9h13v4a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6V9Zm13 1h1.5a2.5 2.5 0 0 1 0 5H16.5M8 3.5c0 1 1 1.5 1 2.5M12 3.5c0 1 1 1.5 1 2.5"/></svg>Buy me a coffee</a>
@@ -465,7 +466,7 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wr
       <div class="tools">
         <div class="tool live"><span class="status beta">Beta</span><h3>BGCache</h3><p>Live playback for heavy shots, with drawing over playback. The Full edition adds continuity: the shots around yours as one reel.</p><a class="btn os" href="#download">Download BGCache</a></div>
         <div class="tool"><span class="status">Coming soon</span><h3>Shot Transfer</h3><p>Copy animation and constraints, prop attach setups too, from another shot's file into yours: one frame or the whole range, without opening that file.</p></div>
-        <div class="tool"><span class="status">Coming soon</span><h3>Reference Editor</h3><p>Bring your video reference into your shot. It finds the takes in your reference file automatically. Pick and trim the ones you want, then place them in Maya: on the shot camera, in front of or behind your character, or as free planes in the scene.</p></div>
+        <div class="tool" id="mkreference"><span class="status">Coming soon</span><h3>MKReference</h3><p>Bring your video reference into your shot. It finds the takes in your reference file automatically. Pick and trim the ones you want, then place them in Maya: on the shot camera, in front of or behind your character, or as free planes in the scene.</p><a class="btn os" hidden href="https://github.com/Marek-672/Maya-Tools/releases">Download MKReference</a><p class="note" hidden>One .zip for Windows, macOS and Linux. Needs <a href="https://ffmpeg.org/download.html">ffmpeg</a> (free). <a href="https://github.com/Marek-672/Maya-Tools/tree/main/ref#readme">Read the guide</a></p></div>
       </div>
     </div>
   </section>
@@ -511,7 +512,16 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wr
         b.addEventListener("click", function () { choose(box, b.getAttribute("data-os")); });
       });
     });
-    fetch("https://api.github.com/repos/Marek-672/Maya-Tools/releases?per_page=10").then(function (r) { return r.ok ? r.json() : []; }).then(function (list) {
+    fetch("https://api.github.com/repos/Marek-672/Maya-Tools/releases?per_page=50").then(function (r) { return r.ok ? r.json() : []; }).then(function (list) {
+      // MKReference: "Coming soon" turns into a download as soon as its first release is public.
+      var mk = list.filter(function (x) { return !x.draft && /^ref_tool-v/.test(x.tag_name); })[0];
+      var zip = mk && mk.assets.filter(function (a) { return /^ref_tool-.*\.zip$/.test(a.name); })[0];
+      if (zip) {
+        var card = document.getElementById("mkreference"), tag = card.querySelector(".status");
+        card.classList.add("live"); tag.classList.add("beta"); tag.textContent = "Beta";
+        card.querySelector(".btn").href = zip.browser_download_url;
+        card.querySelectorAll("[hidden]").forEach(function (e) { e.hidden = false; });
+      }
       var rel = list.filter(function (x) { return !x.draft && /^bgcache-v/.test(x.tag_name); })[0];
       if (!rel) return;
       var v = rel.tag_name.replace("bgcache-v", "").replace(/b(\d+)$/, " beta $1");
