@@ -3,6 +3,7 @@ name: MKReference tests
 # The automatic checks: no Maya needed (a small stand-in), the window runs in real Qt.
 on:
   push:
+    branches: ["**"]       # not tags: publishing any tool's release would run this again
     paths: ["ref/**", ".github/workflows/ref-tests.yml"]
   pull_request:
     paths: ["ref/**", ".github/workflows/ref-tests.yml"]

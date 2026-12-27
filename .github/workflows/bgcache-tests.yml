@@ -4,6 +4,7 @@ name: BGCache tests
 # system BGCache supports and on the Python versions Maya 2024-2027 use.
 on:
   push:
+    branches: ["**"]       # not tags: publishing any tool's release would run this again
     paths: ["bgcache/**", ".github/workflows/bgcache-tests.yml"]
   pull_request:
     paths: ["bgcache/**", ".github/workflows/bgcache-tests.yml"]

@@ -26,7 +26,8 @@ with mock.patch.object(c, "remove_image_plane", lambda: None), mock.patch.object
      mock.patch.object(c, "_update_buttons", lambda: None):
     c.stop()
 assert os.path.isdir(session)                  # not yet: the background Maya may still be closing
-timers[-1]()                                   # 20 s later
+with mock.patch.object(common, "kill_tree", lambda proc: proc.kill()):   # the stand-in is no real process
+    timers[-1]()                               # 20 s later
 assert not os.path.exists(session) and c.worker_proc.killed and os.path.isfile(os.path.join(logs, "trace.log"))
 print("ok: Stop removes the session's scene copies and frames once the background Maya has gone; logs kept")
 
